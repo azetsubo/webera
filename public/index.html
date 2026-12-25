@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#14161a">
+<title>webera</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="library">
+<main id="library">
+	<h1>webera</h1>
+	<p>Emuera用ゲームをブラウザで遊ぶためのプレイヤーです。ゲームとセーブデータはこの端末の中だけに保存されます。</p>
+	<div class="add">
+		<label class="file">ZIPから追加<input id="zip" type="file" accept=".zip,application/zip,application/x-zip-compressed"></label>
+		<label class="file">フォルダから追加<input id="folder" type="file" webkitdirectory></label>
+		<button id="sample" type="button">サンプルを追加</button>
+	</div>
+	<p id="message" role="status"></p>
+	<p id="empty" hidden>まだゲームがありません。CSVフォルダとERBフォルダを含むゲームのZIPを追加してください。</p>
+	<ul id="games"></ul>
+	<p><a href="licenses.txt">ライセンス</a></p>
+	<input id="savefile" type="file" accept=".json,application/json" hidden>
+</main>
+<div id="game">
+	<nav>
+		<button id="quit" type="button">一覧</button>
+		<button id="restart" type="button">再起動</button>
+		<button id="skip" type="button" aria-pressed="false">スキップ</button>
+		<button id="smaller" type="button" aria-label="文字を小さく">A−</button>
+		<button id="larger" type="button" aria-label="文字を大きく">A＋</button>
+		<button id="wrap" type="button" aria-pressed="false">折返し</button>
+		<button id="showdebug" type="button" hidden>警告</button>
+	</nav>
+	<div id="view"><div id="log"></div></div>
+	<div id="debug" hidden><button id="debugclose" type="button">閉じる</button><pre id="debugtext"></pre></div>
+	<div id="status" role="status"></div>
+	<form id="form" autocomplete="off">
+		<input id="input" type="text" enterkeyhint="send" aria-label="入力" autocapitalize="off" autocorrect="off" spellcheck="false">
+		<button type="submit">決定</button>
+	</form>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

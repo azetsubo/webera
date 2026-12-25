@@ -1,0 +1,200 @@
+import type {Output, Reply, Request} from "../engine/src/index";
+import {Screen} from "./screen";
+import {type GameInfo, loadAsset} from "./storage";
+import type {FromWorker, ToWorker} from "./worker";
+
+const $ = <T extends HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!;
+
+/** 1つのゲームを実行する画面 */
+export class Game {
+	private worker!: Worker;
+	private screen!: Screen;
+	private request: Request | null = null;
+	private timer = 0;
+	private skip = false;
+	private audio = {bgm: new Audio(), se: new Audio()};
+	private history: string[] = [];
+	private at = 0;
+	private abort = new AbortController();
+	private view = $("#view");
+	private input = $<HTMLInputElement>("#input");
+	private status = $("#status");
+
+	public constructor(private info: GameInfo, private leave: () => void) {
+		const on = (target: EventTarget, type: string, f: (e: never) => void) =>
+			target.addEventListener(type, f as EventListener, {signal: this.abort.signal});
+		on($("#form"), "submit", (e: Event) => { e.preventDefault(); this.submit(this.input.value); });
+		on(this.view, "click", (e: MouseEvent) => this.click(e, 1));
+		on(this.view, "contextmenu", (e: MouseEvent) => { e.preventDefault(); this.setSkip(true); this.click(e, 2); });
+		on($("#skip"), "click", () => this.setSkip(!this.skip));
+		on($("#larger"), "click", () => this.zoom(1.15));
+		on($("#smaller"), "click", () => this.zoom(1 / 1.15));
+		on($("#wrap"), "click", () => { this.screen.setWrap(!this.screen.wrap); this.buttons(); this.screen.bottom(); });
+		on($("#restart"), "click", () => { if (confirm("ゲームを最初から起動し直しますか？\n(セーブしていない進行は失われます)")) { this.start(); } });
+		on($("#quit"), "click", () => { if (confirm("ゲームを終了して一覧に戻りますか？\n(セーブしていない進行は失われます)")) { this.close(); } });
+		on($("#debugclose"), "click", () => { $("#debug").hidden = true; });
+		on($("#showdebug"), "click", () => { $("#debug").hidden = !$("#debug").hidden; });
+		on(document, "keydown", (e: KeyboardEvent) => this.key(e));
+		this.start();
+	}
+
+	private start(): void {
+		this.stop();
+		const log = $("#log");
+		log.replaceChildren();
+		for (const i of this.view.querySelectorAll(".island")) { i.remove(); }
+		$("#debugtext").textContent = "";
+		$("#showdebug").hidden = true;
+		$("#debug").hidden = true;
+		this.request = null;
+		this.setSkip(false);
+		this.screen = new Screen(this.view, log, this.info.id);
+		this.buttons();
+		this.worker = new Worker("worker.js", {type: "module"});
+		this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
+		this.worker.onerror = (e) => this.fail(e.message || "エンジンを起動できませんでした");
+		this.send({type: "start", id: this.info.id});
+	}
+	private stop(): void {
+		clearInterval(this.timer);
+		(this.worker as Worker | undefined)?.terminate();
+		for (const a of Object.values(this.audio)) { a.pause(); }
+	}
+	private close(): void { this.stop(); this.abort.abort(); this.leave(); }
+	private send(m: ToWorker): void { this.worker.postMessage(m); }
+
+	private receive(m: FromWorker): void {
+		switch (m.type) {
+			case "progress": this.status.textContent = m.text; break;
+			case "ready":
+				this.status.textContent = "";
+				this.screen.setup(m.settings, m.sprites);
+				if (m.warnings.length > 0) { this.debug(`読み込み時の警告 ${m.warnings.length}件\n` + m.warnings.slice(0, 300).join("\n")); }
+				break;
+			case "output": this.screen.apply(m.out, (o) => this.other(o)); break;
+			case "request": this.wait(m.request); break;
+			case "savefailed": this.debug("セーブデータを保存できませんでした: " + m.message); alert("セーブデータを端末に保存できませんでした。空き容量を確認してください。"); break;
+			case "end": if (m.restart) { this.start(); } else { this.finish("ゲームが終了しました"); } break;
+			case "error": this.fail(m.message);
+		}
+	}
+	private finish(text: string): void {
+		this.request = null;
+		this.status.textContent = text;
+		this.screen.bottom();
+	}
+	private fail(message: string): void {
+		const pre = document.createElement("pre");
+		pre.className = "error";
+		pre.textContent = "エラーで停止しました\n" + message;
+		$("#log").append(pre);
+		this.finish("エラーで停止しました");
+	}
+	private debug(text: string): void {
+		$("#debugtext").textContent += text + "\n";
+		$("#showdebug").hidden = false;
+	}
+	private other(o: Output): void {
+		if (o.type === "title") { document.title = o.value || this.info.title; }
+		if (o.type === "debug") { this.debug(o.value); }
+		if (o.type === "sound") { void this.sound(o.action, o.value); }
+	}
+	private async sound(action: string, value: string): Promise<void> {
+		const a = action.includes("bgm") ? this.audio.bgm : this.audio.se;
+		if (action.endsWith("volume")) { a.volume = Math.max(0, Math.min(1, Number(value) / 100)); return; }
+		a.pause();
+		if (action.startsWith("stop")) { return; }
+		const blob = await loadAsset(this.info.id, "SOUND/" + value.replace(/\\/g, "/").toUpperCase());
+		if (!blob) { return; }
+		URL.revokeObjectURL(a.src);
+		a.src = URL.createObjectURL(blob);
+		a.loop = action === "bgm";
+		a.play().catch(() => { /* 操作前の自動再生はブラウザに止められる */ });
+	}
+
+	private wait(r: Request): void {
+		this.request = r;
+		clearInterval(this.timer);
+		if (r.type === "wait") {
+			if (this.skip && !r.force) { this.reply({text: ""}); return; }
+			this.status.textContent = r.timeout !== undefined && r.force ? "" : "▼ 画面をタップ / Enterで次へ";
+		} else {
+			this.setSkip(false);
+			this.screen.activate(r.keep ?? false);
+			this.status.textContent = r.mode === "int" ? "数字を入力するか、選択肢をタップ" : "文字を入力";
+			this.input.inputMode = r.mode === "int" ? "numeric" : "text";
+			// スマートフォンでは勝手にキーボードを出さない
+			if (matchMedia("(pointer: fine)").matches) { this.input.focus({preventScroll: true}); }
+		}
+		this.screen.bottom();
+		if (r.timeout !== undefined) {
+			const end = performance.now() + r.timeout;
+			const show = r.type === "input" && r.showTime;
+			const tick = () => {
+				const rest = end - performance.now();
+				if (rest <= 0) { this.reply(null); }
+				else if (show) { this.status.textContent = `残り ${(rest / 1000).toFixed(1)}秒`; }
+			};
+			this.timer = window.setInterval(tick, Math.min(100, Math.max(10, r.timeout)));
+		}
+	}
+	private reply(reply: Reply): void {
+		const r = this.request;
+		if (!r) { return; }
+		clearInterval(this.timer);
+		this.request = null;
+		this.status.textContent = "";
+		if (r.type === "input") { this.screen.advance(); }
+		this.send({type: "reply", reply});
+	}
+	private submit(text: string): void {
+		const r = this.request;
+		if (!r) { return; }
+		if (r.type === "wait") {
+			if (!(r.force && r.timeout !== undefined)) { this.reply({text: ""}); }
+			return;
+		}
+		if (r.mode === "int") {
+			text = text.normalize("NFKC").trim();
+			if (text === "" ? !r.hasDefault : !/^[+-]?\d+$/.test(text)) { this.input.select(); return; }
+		}
+		if (text !== "" && this.history[this.history.length - 1] !== text) { this.history.push(text); }
+		this.at = this.history.length;
+		this.input.value = "";
+		this.reply({text});
+	}
+	private click(e: MouseEvent, mouse: number): void {
+		const r = this.request;
+		if (!r || String(getSelection()) !== "") { return; }
+		const b = (e.target as Element).closest<HTMLElement>(".button.on");
+		if (r.type === "wait") { this.submit(""); return; }
+		if (b && mouse === 1) {
+			if (r.mode === "int" && !/^[+-]?\d+$/.test(b.dataset.value!)) { return; }
+			this.input.value = "";
+			this.reply({text: b.dataset.value!, clicked: 1});
+		} else if (r.mouse) {
+			this.reply({text: "", clicked: mouse});
+		}
+	}
+	private key(e: KeyboardEvent): void {
+		if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) { return; }
+		const typing = document.activeElement === this.input;
+		if (this.request?.type === "wait" && (e.key === "Enter" || this.request.anyKey)) { e.preventDefault(); if (!e.repeat || this.skip) { this.submit(""); } return; }
+		if (e.key === "Escape") { this.setSkip(!this.skip); return; }
+		if (typing && (e.key === "ArrowUp" || e.key === "ArrowDown") && this.history.length > 0) {
+			e.preventDefault();
+			this.at = Math.max(0, Math.min(this.history.length, this.at + (e.key === "ArrowUp" ? -1 : 1)));
+			this.input.value = this.history[this.at] ?? "";
+			return;
+		}
+		if (!typing && e.key.length === 1 && this.request && !(document.activeElement instanceof HTMLButtonElement && e.key === " ")) { this.input.focus({preventScroll: true}); }
+		if (!typing && e.key === "Enter" && !(document.activeElement instanceof HTMLButtonElement)) { this.submit(this.input.value); }
+	}
+	private zoom(f: number): void { this.screen.setZoom(this.screen.zoom * f); this.screen.bottom(); }
+	private buttons(): void { $("#wrap").setAttribute("aria-pressed", String(this.screen.wrap)); }
+	private setSkip(on: boolean): void {
+		this.skip = on;
+		$("#skip").setAttribute("aria-pressed", String(on));
+		if (on && this.request?.type === "wait" && !this.request.force) { this.submit(""); }
+	}
+}

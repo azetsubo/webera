@@ -1,0 +1,25 @@
+@KOJO_1_ENTER
+IF CFLAG:来店回数 == 1
+	PRINTFORMW 「あの……まだ、やっていますか？」
+ELSE
+	PRINTDATAW
+		DATA 「こんばんは。今日は星がよく見えますよ」
+		DATAFORM 「{CFLAG:来店回数}回目、ですね。ふふ」
+		DATALIST
+			DATA 「ふう、寒かった……」
+			DATAFORM 「%CALLNAME:MASTER%さんのお茶が恋しくて」
+		ENDLIST
+	ENDDATA
+ENDIF
+
+@KOJO_1_COM0
+PRINTFORML 「\@ ABL:親しみ >= 3 ? %CALLNAME:MASTER%さんと話すのは楽しいです # えっと……はい \@」
+
+@KOJO_1_COM1
+PRINTFORML 「あたたかい……」（{お茶の回数}杯目）
+
+@KOJO_1_COM2
+PRINTL 「甘いもの、大好きなんです！」
+
+@KOJO_1_COM3
+PRINTFORML 「あれが%UNICODE(0x2606)%アルタイル。今夜は特別きれい」

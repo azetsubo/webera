@@ -1,36 +1,18 @@
-import Slice from "./slice";
+export type Line = {file: string; line: number; text: string};
 
+/** 実行時エラー。発生行と呼び出し履歴を持つ */
 export default class EraJSError extends Error {
-	public line: Slice;
-	public trace: string[];
-
-	public constructor(message: string, line: Slice, trace: string[]) {
+	public constructor(message: string, public at: Line | undefined, public trace: string[]) {
 		super(message);
-		this.line = line;
-		this.trace = trace;
+	}
+
+	public describe(): string {
+		const pos = this.at ? `\n${this.at.file}:${this.at.line + 1}\n> ${this.at.text}` : "";
+		const trace = this.trace.length > 0 ? `\n呼び出し元: ${this.trace.slice(-12).join(" > ")}` : "";
+		return this.message + pos + trace;
 	}
 }
 
-export function parser(message: string) {
-	return new Error(`Parser error found: ${message}`);
-}
-
-export function notFound(type: string, name: string) {
-	return new Error(`${type} ${name} does not exist`);
-}
-
-export function invalidIndex(type: string, name: string, index: number[]) {
-	return new Error(`${type} variable ${name} cannot be indexed by [${index.join(",")}]`);
-}
-
-export function notImpl(target: string) {
-	return new Error(`${target} is not implemented yet`);
-}
-
-export function misc(message: string) {
-	return new Error(`Runtime error found: ${message}`);
-}
-
-export function internal(message: string) {
-	return new Error(`Unexpected internal error found: ${message}`);
+export function fail(message: string): never {
+	throw new Error(message);
 }

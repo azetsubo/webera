@@ -1,102 +1,61 @@
-import Slice from "../slice";
+import type {Line} from "../error";
 import type {Leaf} from "../value";
 import type VM from "../vm";
 
-export type StringChunk = {
-	type: "string";
+export type Style = {
+	color: string; focus: string; font: string;
+	bold: boolean; italic: boolean; strike: boolean; underline: boolean;
+};
+
+export type Piece = {
 	text: string;
-	cell?: "LEFT" | "RIGHT";
-	style: {
-		color: string;
-		focus: string;
-		font: string;
-		bold: boolean;
-		italic: boolean;
-		strike: boolean;
-		underline: boolean;
-	};
-};
-
-export type ButtonChunk = {
-	type: "button";
-	text: string;
-	value: string;
-	cell?: "LEFT" | "RIGHT";
-	style: {
-		color: string;
-		focus: string;
-		font: string;
-		bold: boolean;
-		italic: boolean;
-		strike: boolean;
-		underline: boolean;
-	};
-};
-
-export type Chunk = StringChunk | ButtonChunk;
-
-export type ContentOutput = {
-	type: "content";
-	children: Chunk[];
-	align: "LEFT" | "CENTER" | "RIGHT";
-};
-
-export type LineOutput = {
-	type: "line";
+	style: Style;
+	/** 同じ番号の断片は1つのボタンとして扱う */
+	button?: number;
 	value?: string;
-};
-
-export type ClearOutput = {
-	type: "clear";
-	count: number;
-};
-
-export type WaitOutput = {
-	type: "wait";
-	force: boolean;
-};
-
-export type InputOutput = {
-	type: "input";
-	numeric: boolean;
-	nullable: boolean;
-};
-
-export type TInputOutput = {
-	type: "tinput";
-	numeric: boolean;
-	timeout: number;
-	countdown: boolean;
+	title?: string;
+	/** 行頭からの位置(文字サイズの1/100単位) */
+	pos?: number;
+	img?: {src: string; srcb?: string; width?: number; height?: number; ypos?: number};
+	/** 塗りつぶし・空白(文字サイズの1/100単位) */
+	shape?: {type: "rect" | "space"; x: number; y: number; width: number; height: number};
 };
 
 export type Output =
-	| ContentOutput
-	| LineOutput
-	| ClearOutput
-	| WaitOutput
-	| InputOutput
-	| TInputOutput;
+	| {type: "content"; align: "LEFT" | "CENTER" | "RIGHT"; children: Piece[]}
+	| {type: "line"; value: string; style: Style}
+	| {type: "clear"; count: number}
+	| {type: "background"; color: string}
+	| {type: "title"; value: string}
+	| {type: "sound"; action: "bgm" | "se" | "stopbgm" | "stopse" | "bgmvolume" | "sevolume"; value: string}
+	| {type: "island"; children: Piece[][] | null}
+	| {type: "debug"; value: string};
+
+export type Request =
+	| {type: "wait"; force: boolean; anyKey: boolean; timeout?: number}
+	| {
+		type: "input"; mode: "int" | "str" | "any"; one: boolean; hasDefault: boolean; mouse: boolean;
+		/** 新しい選択肢がなくても、以前の選択肢を有効なままにする */
+		keep?: boolean;
+		timeout?: number; showTime?: boolean;
+	};
+
+/** nullは時間切れ。clickedはボタン以外の場所を押した時のマウスボタン番号 */
+export type Reply = {text: string; clicked?: number} | null;
 
 export type Result =
-	| {type: "begin"; keyword: string}
+	| {type: "begin"; keyword: string; force?: boolean}
 	| {type: "goto"; label: string}
-	| {type: "break"}
-	| {type: "continue"}
-	| {type: "throw"; value: string}
-	| {type: "return"; value: Array<Leaf>}
-	| {type: "quit"};
+	| {type: "break"} | {type: "continue"} | {type: "quit"; restart?: boolean}
+	| {type: "return"; value: Leaf[]};
 
-export type EraGenerator<T = Result | null> = AsyncGenerator<Output, T, string | null>;
+export type EraGenerator<T = Result | null> = Generator<Request, T, Reply>;
 
-export default class Statement {
-	public raw: Slice;
-
-	public constructor(raw: Slice) {
-		this.raw = raw;
-	}
-
-	// eslint-disable-next-line @typescript-eslint/require-await
-	public async *run(_vm: VM, _label?: string): EraGenerator {
-		return null;
-	}
+export default abstract class Statement {
+	public constructor(public raw: Line) {}
+	/** 入力待ちを起こさない文はこちらを実装する(ジェネレーターを経由せず高速) */
+	public exec?(vm: VM, label?: string): Result | null;
+	public abstract run(vm: VM, label?: string): EraGenerator;
+	/** 互換チェック用。実行せずに引数を解析し、含まれる式を返す */
+	public parts?(vm: VM): unknown;
 }

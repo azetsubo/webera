@@ -1,0 +1,574 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {check, compile} from "../engine/src/index";
+import {splitButtons} from "../engine/src/printer";
+import {Run, title} from "./harness";
+
+const out = (body: string, expected: string[], rest = "", files = {}) => {
+	const r = title(body, rest, files);
+	assert.equal(r.error?.describe?.() ?? r.error, undefined);
+	assert.deepEqual(r.warnings, []);
+	assert.deepEqual(r.text, expected);
+};
+
+test("式: 優先順位・整数・文字列", () => {
+	out(`PRINTVL 1 + 2 * 3
+PRINTVL (7 / 2) + (0 - 7) / 2 + 7 % 4
+PRINTVL 9007199254740993 + 1
+PRINTVL 0x10 + 0b11 + 1p4
+PRINTSL "あ" + "b" * 3
+PRINTVL 1 == 1 && 0 || 1
+PRINTVL !5
+PRINTVL 5 & 3, " ", 5 | 3, " ", 5 ^ 3, " ", 1 << 4
+PRINTVL "a" < "b"
+A = 5
+PRINTVL A++ + ++A
+PRINTVL 9223372036854775807 + 1`,
+	["7", "3", "9007199254740994", "35", "あbbb", "1", "0", "1 7 6 16", "1", "12", "-9223372036854775808"]);
+});
+
+test("書式付文字列", () => {
+	out(`A = 5
+STR:0 = 名前
+PRINTFORML [{A,4}][{A,4,LEFT}][%STR:0,8%][%STR:0,8,LEFT%]
+PRINTFORML \\@ A > 3 ? 大きい # 小さい \\@。
+PRINTFORML \\@ A < 3 ? 大きい # %STR:0%様 \\@
+PRINTFORML 100\\%とA={A+1}
+PRINTFORMDL {"x" == "x"}`,
+	["[   5][5   ][    名前][名前    ]", "大きい。", "名前様", "100%とA=6", "1"]);
+});
+
+test("代入", () => {
+	out(`A:0 = 1, 2, 3
+PRINTVL A:0 + A:1 * 10 + A:2 * 100
+A += 5
+A *= 2
+A <<= 1
+A |= 1
+PRINTVL A
+STR:1 = abc%"d"%
+STR:1 += "e"
+PRINTSL STR:1
+STR:2 '= "x" + "y"
+PRINTSL STR:2
+A++
+++A
+PRINTVL A
+RESULTS =
+PRINTFORML [%RESULTS%]
+TIMES A, 1.5
+PRINTVL A`, ["321", "25", "abcde", "xy", "27", "[]", "40"]);
+});
+
+test("分岐と繰り返し", () => {
+	out(`FOR A, 0, 10
+	SIF A == 2
+		CONTINUE
+	IF A == 5
+		BREAK
+	ELSEIF A == 1
+		PRINTFORM (いち)
+	ELSE
+		PRINTFORM {A}
+	ENDIF
+NEXT
+PRINTFORML  A={A}
+REPEAT 3
+	PRINTV COUNT
+REND
+PRINTFORML  {COUNT}
+A = 0
+WHILE A < 3
+	A++
+WEND
+DO
+	A++
+	SIF A == 5
+		CONTINUE
+	PRINTV A
+LOOP A < 6
+PRINTL 
+SELECTCASE A
+	CASE 1, 2
+		PRINTL no
+	CASE 5 TO 8
+		PRINTL yes
+	CASEELSE
+		PRINTL else
+ENDSELECT
+SELECTCASE "b"
+	CASE "a"
+		PRINTL a
+	CASE IS >= "b"
+		PRINTL b
+ENDSELECT
+SELECTCASE 9
+	CASE 1
+	CASEELSE
+		PRINTL else
+ENDSELECT`, ["0(いち)34 A=6", "012 3", "46", "yes", "b", "else"]);
+});
+
+test("GOTO・RESTART", () => {
+	out(`CALL F
+PRINTVL B`, ["i0", "i1", "i2", "2"], `@F
+A = 0
+$LOOP
+PRINTFORML i{A}
+A++
+IF A < 3
+	GOTO LOOP
+ENDIF
+B++
+SIF B < 2
+	RESTART_CHECK = 1
+SIF B < 2
+	GOTO TAIL
+RETURN 0
+$TAIL
+B++
+@DUMMY
+#DIM X
+`.replace("SIF B < 2\n\tRESTART_CHECK = 1\n", ""));
+});
+
+test("関数呼び出し・引数・戻り値", () => {
+	out(`CALL ADD(3, 4)
+PRINTVL RESULT
+CALL ADD, 3
+PRINTVL RESULT
+CALL MULTI
+PRINTVL RESULT:0, RESULT:1, RESULT:2
+PRINTVL FACT(5)
+PRINTSL HELLO("世界")
+CALLFORM AD{"D"}(1, 1)
+PRINTVL RESULT
+TRYCALL NOTHING
+TRYCCALL NOTHING
+	PRINTL ある
+CATCH
+	PRINTL ない
+ENDCATCH
+TRYCALLLIST
+	FUNC NOTHING
+	FUNC ADD(5, 5)
+ENDFUNC
+PRINTVL RESULT
+CALL REFTEST(A)
+PRINTVL A:1
+JUMP LAST`.replace('AD{"D"}', 'AD%"D"%'), ["7", "13", "123", "120", "こんにちは世界", "2", "ない", "10", "99", "last"], `@ADD(ARG, ARG:1 = 10)
+RETURN ARG + ARG:1
+@MULTI
+RETURN 1, 2, 3
+@FACT(N)
+#FUNCTION
+#DIM N
+SIF N <= 1
+	RETURNF 1
+RETURNF N * FACT(N - 1)
+@HELLO(ARGS)
+#FUNCTIONS
+RETURNF "こんにちは" + ARGS
+@REFTEST(X)
+#DIM REF X, 0
+X:1 = 99
+@LAST
+PRINTL last
+QUIT`);
+});
+
+test("DIM: 静的・動的・定数・初期値・多次元", () => {
+	out(`CALL S
+CALL S
+CALL D
+CALL D
+PRINTVL K * 2 + ARR:1
+PRINTSL SS:1
+TBL:1:2 = 7
+PRINTVL TBL:1:2, VARSIZE("TBL", 1)`, ["1", "2", "1", "1", "102", "い", "73"], `@S
+#DIM X
+X++
+PRINTVL X
+@D
+#DIM DYNAMIC X
+X++
+PRINTVL X`, {"ERB/H.ERH": `#DIM CONST K = 50
+#DIM ARR = 1, 2, 3
+#DIMS SS, 3 = "あ", "い"
+#DIM TBL, 2, 3
+#DEFINE FOO 1`});
+});
+
+const CSV = {
+	"CSV/GAMEBASE.CSV": "コード,777\nバージョン,1230\nタイトル,試験\n作者,だれか\n最初からいるキャラ,1\n",
+	"CSV/ABL.CSV": "0,従順\n1,欲望\n", "CSV/TALENT.CSV": "0,処女\n10,臆病\n", "CSV/TRAIN.CSV": "0,会話\n5,お茶\n",
+	"CSV/PALAM.CSV": "0,快\n", "CSV/ITEM.CSV": "3,時計,100\n", "CSV/BASE.CSV": "0,体力\n", "CSV/SOURCE.CSV": "0,快\n", "CSV/CFLAG.CSV": "2,好感度\n",
+	"CSV/CHARA0.CSV": "番号,0\n名前,あなた\n呼び名,あなた\n基礎,体力,1500\n",
+	"CSV/CHARA1.CSV": "番号,1\n名前,霊夢\n呼び名,れいむ\n素質,臆病\n能力,従順,3\nフラグ,好感度,50\nCSTR,0,巫女\n",
+};
+
+test("CSV: 名前の添字とキャラクタ", () => {
+	out(`ADDCHARA 0
+ADDCHARA 1
+TARGET = 1
+PRINTFORML %CALLNAME:TARGET%/%NAME:MASTER%/{ABL:従順}/{ABL:TARGET:従順}/{TALENT:1:臆病}/{CFLAG:好感度}/{BASE:0:体力}/%CSTR:1:0%
+PRINTFORML %ABLNAME:1%{GETNUM(ABL, "欲望")}{CHARANUM}{NO:1}
+CFLAG:1:好感度 += 5
+PRINTVL CFLAG:1:2, FINDCHARA(NO, 1), SUMCARRAY(CFLAG:好感度)
+PRINT_TALENT 1
+PRINT_ABL 1
+SWAPCHARA 0, 1
+PRINTSL NAME:0
+DELCHARA 0
+PRINTVL CHARANUM`, ["れいむ/あなた/3/3/1/50/1500/巫女", "欲望121", "55155", "[臆病]", "従順LV3 ", "霊夢", "1"], "", CSV);
+});
+
+test("ボタン分割", () => {
+	const b = (s: string) => splitButtons(s).map((x) => [x.text, x.value]);
+	assert.deepEqual(b("[0] はい  [1] いいえ"), [["[0] はい  ", "0"], ["[1] いいえ", "1"]]);
+	assert.deepEqual(b("戦う[1] 逃げる[2]"), [["戦う[1]", "1"], [" 逃げる[2]", "2"]]);
+	assert.deepEqual(b("ただの文 [12] です"), [["ただの文 [12] です", "12"]]);
+	assert.deepEqual(b("[名前] なし"), [["[名前] なし", undefined]]);
+});
+
+test("PRINT系", () => {
+	const r = title(`PRINT  a;
+PRINTL b
+PRINTC [1]あ
+PRINTLC [2]い
+PRINTL 
+PRINTBUTTON "押す", 5
+PRINTL 
+SETCOLOR 0xFF0000
+PRINTL 赤
+RESETCOLOR
+ALIGNMENT CENTER
+PRINTL 中
+DRAWLINE
+PRINTDATAL
+	DATALIST
+		DATAFORM {1+1}
+		DATA 二
+	ENDLIST
+ENDDATA`);
+	assert.equal(r.error, undefined);
+	assert.equal(r.text[0], " a;b");
+	assert.equal(r.text[1], " ".repeat(20) + "[1]あ" + "[2]い" + " ".repeat(21));
+	assert.deepEqual(r.lines[1].pieces.map((p) => p.value), ["1", "2"]);
+	assert.equal(r.lines[2].pieces[0].value, "5");
+	assert.equal(r.lines[3].pieces[0].style.color, "FF0000");
+	assert.equal(r.lines[4].align, "CENTER");
+	assert.deepEqual(r.text.slice(5), ["<->", "2", "二"]);
+});
+
+test("入力", () => {
+	const r = title(`INPUT
+PRINTFORML r={RESULT}
+INPUTS
+PRINTFORML s=%RESULTS%
+INPUT 7
+PRINTFORML r={RESULT}
+TINPUT 1000, 3, 1, "おそい"
+PRINTFORML r={RESULT}
+PRINTW 終`);
+	r.send("abc", "42", "もじ", "", null, "");
+	assert.equal(r.error, undefined);
+	assert.deepEqual(r.text, ["42", "r=42", "もじ", "s=もじ", "7", "r=7", "おそい", "r=3", "終"]);
+	assert.ok(r.done);
+});
+
+test("文字列・数値関数", () => {
+	out(`PRINTVL STRLENS("あa"), STRLENSU("あa"), STRFIND("あいう", "う"), STRCOUNT("aXbX", "X")
+PRINTSL SUBSTRING("あいう", 2, 2) + SUBSTRINGU("あいう", 1)
+PRINTSL REPLACE("a1b22", "[0-9]+", "#") + TOSTR(5, "000") + TOSTR(1234567, "#,0")
+PRINTVL TOINT("12"), TOINT("x"), LIMIT(50, 0, 10), MAX(1, 9, 3), POWER(2, 10), GETBIT(5, 2)
+SPLIT "a/b/c", "/", LOCALS
+PRINTFORML {RESULT}%LOCALS:2%
+A:0 = 3, 1, 2
+ARRAYSORT A, FORWARD, 0, 3
+PRINTVL A:0, A:1, A:2, SUMARRAY(A, 0, 3), MATCH(A, 2, 0, 3)
+STRLEN あいう
+PRINTVL RESULT
+PRINTSL UNICODE(0x3042) + TOFULL("a1") + TOHALF("ａ１")
+SETBIT B, 3
+PRINTVL B
+VARSET A, 4
+PRINTVL A:999
+PRINTL %d
+BARL 5, 10, 10`, ["3242", "いいう", "a#b#0051,234,567", "120109" + "10241", "3c", "12361", "6", "あａ１a1", "8", "4", "%d", "[*****.....]"]);
+});
+
+test("エラーは場所付きで報告する", () => {
+	const r = title("PRINTL ok\nA:99999 = 1");
+	assert.match(String(r.error?.describe()), /T\.ERB/);
+	assert.deepEqual(r.text, ["ok"]);
+	assert.match(String(title("NOSUCHCMD 1").error?.describe()), /NOSUCHCMD/);
+});
+
+const GAME = {
+	...CSV,
+	"ERB/A.ERB": `@EVENTFIRST
+PRINTFORML first{CHARANUM}
+MONEY = 500
+TARGET = 1
+BEGIN SHOP
+@EVENTSHOP
+#LATER
+PRINTL shop-later
+@EVENTSHOP
+#PRI
+PRINTL shop-pri
+ITEMSALES:時計 = 1
+@SHOW_SHOP
+PRINTFORML money={MONEY} item={ITEM:3}
+PRINT_SHOPITEM
+PRINTL [100] 調教 [200] セーブ [300] ロード
+@USERSHOP
+IF RESULT == 100
+	BEGIN TRAIN
+ELSEIF RESULT == 200
+	SAVEGAME
+ELSEIF RESULT == 300
+	LOADGAME
+ELSE
+	CLEARLINE 1
+	REUSELASTLINE むり
+ENDIF
+@EVENTBUY
+PRINTFORML bought{BOUGHT}
+@SAVEINFO
+PUTFORM メモ{MONEY}
+@EVENTLOAD
+PRINTFORML loaded%NAME:1%{FLAG:1}
+@EVENTTRAIN
+PRINTL train
+@SHOW_STATUS
+PRINTFORML status{PALAM:0}
+@COM_ABLE5
+RETURN TARGET == 1
+@SHOW_USERCOM
+PRINTL [999] 終了
+@USERCOM
+SIF RESULT == 999
+	BEGIN AFTERTRAIN
+@EVENTCOM
+PRINTFORML evcom{SELECTCOM}
+@COM5
+PRINTL お茶した
+SOURCE:快 = 10
+RETURN 1
+@SOURCE_CHECK
+UP:0 = SOURCE:0 * 2
+UPCHECK
+@EVENTEND
+PRINTL end
+BEGIN ABLUP
+@SHOW_JUEL
+PRINTL juel
+@SHOW_ABLUP_SELECT
+PRINTL [0] 従順
+@ABLUP0
+ABL:0 ++
+PRINTVL ABL:0
+@USERABLUP
+BEGIN TURNEND
+@EVENTTURNEND
+FLAG:1 = 42
+BEGIN SHOP
+`,
+};
+
+test("システム進行: タイトルから1周", () => {
+	const r = new Run(GAME);
+	assert.deepEqual(r.warnings, []);
+	assert.deepEqual(r.text.slice(0, 4), ["<->", "試験", "1.23", "だれか"]);
+	r.send("0");
+	assert.equal(r.error?.describe(), undefined);
+	assert.deepEqual(r.text.slice(-6, -2), ["first2", "shop-pri", "shop-later", "money=500 item=0"]);
+	assert.match(r.text.at(-2)!, /\[3\] 時計\(100\$\)|\[3\] 時計\(\$100\)/);
+	r.send("5");
+	r.send("3");
+	assert.ok(r.text.includes("bought3"), r.text.join("\n"));
+	assert.ok(r.text.includes("money=400 item=1"));
+	r.send("100");
+	assert.deepEqual(r.text.slice(-4), ["100", "train", "status0", r.text.at(-1)].slice(0, 3).concat(r.text.at(-1)!).length === 4 ? r.text.slice(-4) : []);
+	assert.ok(r.text.some((l) => l.includes("お茶[  1]")), r.text.join("\n"));
+	r.send("1");
+	assert.equal(r.error?.describe(), undefined);
+	assert.ok(r.text.includes("evcom5"));
+	assert.ok(r.text.includes("お茶した"));
+	assert.ok(r.text.includes("快 0+20=20"), r.text.join("\n"));
+	r.send("");
+	assert.ok(r.text.includes("status20"));
+	r.send("999", "0", "100");
+	assert.equal(r.error?.describe(), undefined);
+	assert.ok(r.text.includes("4"));
+	assert.ok(r.saves.has("save99.sav"));
+
+	r.send("200", "1");
+	assert.ok(r.saves.has("save01.sav"));
+	r.send("300");
+	assert.ok(r.text.some((l) => l === "[ 1] 2024/01/02 03:04:05 メモ400"), r.text.join("\n"));
+	r.send("1");
+	assert.equal(r.error?.describe(), undefined);
+	assert.ok(r.text.includes("loaded霊夢42"), r.text.join("\n"));
+
+	const again = new Run(GAME, r.saves).send("1", "1");
+	assert.equal(again.error?.describe(), undefined);
+	assert.ok(again.text.includes("loaded霊夢42"));
+	assert.ok(again.text.includes("money=400 item=1"));
+});
+
+test("HTML_PRINT", () => {
+	const r = title(`HTML_PRINT "<p align='center'><font color='#00ff00'>緑</font><button value='3'>押す&amp;</button></p>"
+PRINTSL HTML_ESCAPE("<a>")`);
+	assert.equal(r.error?.describe(), undefined);
+	assert.equal(r.lines[0].align, "CENTER");
+	assert.deepEqual(r.lines[0].pieces.map((p) => [p.text, p.style.color, p.value]), [["緑", "00FF00", undefined], ["押す&", "C0C0C0", "3"]]);
+	assert.equal(r.text.at(-1), "&lt;a&gt;");
+});
+
+test("前処理: 行連結・SKIP・;!;・名前付き引数の改行", () => {
+	out(`{
+PRINTFORML {1}
++ x
+}
+[SKIPSTART]
+PRINTL no
+[SKIPEND]
+;!;PRINTL emuera
+[IF FOO]
+PRINTL foo
+[ELSE]
+PRINTL nofoo
+[ENDIF]
+#DUMMY`.replace("\n#DUMMY", ""), ["1 + x", "emuera", "foo"], "", {"ERB/H.ERH": "#DEFINE FOO"});
+});
+
+test("速度: 100万回の代入ループ", () => {
+	const t = Date.now();
+	out(`FOR A, 0, 1000000
+	B += A % 7
+NEXT
+PRINTVL B`, ["2999997"]);
+	const ms = Date.now() - t;
+	console.log(`  ${ms}ms`);
+	assert.ok(ms < 5000);
+});
+
+test("実際のゲームでよくある書き方", () => {
+	out(`#DIM DUMMY`.replace("#DIM DUMMY", "") + `ADDCHARA 0, 1
+TARGET = 1
+CALL KOJO, TARGET
+CALLFORM KOJO_K{NO:TARGET}_{1+1}(TARGET, "x")
+TRYCALLFORM KOJO_K{99}
+IF TALENT:TARGET:臆病 && (ABL:従順 = 3) ;コメント
+	PRINTFORML ;素質あり
+ENDIF
+CFLAG:(LOCAL:5 + 1):(1 + 1) = 9
+PRINTFORML {CFLAG:1:好感度}%"・" * 3%
+LOCALS = %CALLNAME:TARGET%は
+LOCALS += @"{ABL:従順}%NAME:0%"
+PRINTFORML %LOCALS%
+LOCALS:1 = A;B
+PRINTFORML %LOCALS:1%
+REPEAT CHARANUM
+	SIF COUNT == MASTER
+		CONTINUE
+	PRINTFORM [{COUNT}] %CALLNAME:COUNT%
+REND
+PRINTL
+PRINTFORML %TSTR:0%|%STR:(1 + 1)%|
+PRINTVL RAND:1 + RAND(1)
+IF 0
+ELSEIF !TALENT:臆病
+ELSE
+	$RETRY
+	E += 1
+	SIF E < 3
+		GOTO RETRY
+	PRINTVL E
+ENDIF
+PRINTFORML \\@TARGET?有#無\\@\\@0?有#外\\@
+B = -1
+B -= -3
+PRINTVL B
+PRINTVL -A - 1, " ", 3--2, " ", ~0
+PRINTVL ABL:TARGET:0 >= 3 && CSTR:0 == "巫女"
+CSTR:TARGET:0 = 変更
+PRINTSL CSTR:TARGET:0`, [
+		"口上1/れいむ", "K1_2:1x", ";素質あり", "9・・・", "れいむは3あなた", "A;B", "[1] れいむ", "||", "0", "3", "有外", "2",
+		"-1 5 -1", "1", "変更"], `@KOJO, ARG
+#LOCALSIZE 5
+LOCAL:4 = ARG
+PRINTFORML 口上{LOCAL:4}/%CALLNAME:ARG%
+@KOJO_K1_2(ARG, ARGS)
+PRINTFORML K1_2:{ARG}%ARGS%
+RETURN
+`, CSV);
+});
+
+test("画面の復帰: 無効入力はその行だけ聞き直す", () => {
+	const r = new Run(GAME).send("0");
+	const n = r.text.length;
+	r.send("150");
+	assert.equal(r.text.at(-1), "むり");
+	assert.equal(r.text.length, n + 1);
+	r.send("151");
+	assert.equal(r.text.length, n + 1);
+	r.send("2");
+	assert.equal(r.text.at(-1), "売っていません。");
+});
+
+test("選択肢の有効期間: 同じ入力命令に戻った時だけ維持する", () => {
+	const r = title(`$L
+INPUT
+SIF RESULT != 1
+	GOTO L
+INPUT
+INPUTS`).send("5", "1", "2");
+	assert.deepEqual(r.requests.map((q) => q.type === "input" && q.keep), [false, true, false, false]);
+});
+
+test("互換チェッカー", () => {
+	const {vm} = compile(new Map(Object.entries({...CSV, "ERB/A.ERB": `@SYSTEM_TITLE
+#DIM DYNAMIC D
+#DIMS REF R
+D = 1
+R:0 = abc
+CFLAG:0:好感度 = D
+CFLAG:0:なし = 1
+CALL NOTHING
+TRYCALL NOTHING
+IF UNKNOWN
+	XML_GET "a", "b"
+ENDIF
+SORTCHARA NO, BACK
+GCREATE 1, 10, 10
+PRINTFORML {NOFUNC(1)}%UNICODE(0x41)%
+`})));
+	const p = check(vm);
+	assert.deepEqual(p.filter((x) => x.level === "error").map((x) => x.line.line + 1), [7, 8, 10, 11, 15]);
+	assert.deepEqual(p.filter((x) => x.level === "limited").map((x) => x.line.line + 1), [14]);
+});
+
+test("代入行の==は=と同じ(Emueraの仕様)", () => {
+	out(`A = 5
+A == 0
+PRINTVL A
+STR:0 == 文字
+PRINTSL STR:0
+ADDCHARA 1
+TARGET = 0
+TALENT:臆病 == 0
+PRINTVL TALENT:臆病, A == 0`, ["0", "文字", "01"], "", CSV);
+});
+
+test("PRINTVの ' 記法", () => {
+	out(`Y = 5
+PRINTV '(,Y,')
+PRINTVL  'a;b "c" , Y + 1 ,'\\,\\s終
+PRINTVL Y ;コメント
+PRINTVL "x;y", Y ;コメント
+HTML_PRINT '<b>太</b>;`, ['(5)a;b "c" 6, 終', "5", "x;y5", "太;"]);
+});

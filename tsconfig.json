@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
+    "types": ["node"], "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
+    "esModuleInterop": true, "skipLibCheck": true, "strict": true, "noEmit": true,
+    "noFallthroughCasesInSwitch": true, "allowImportingTsExtensions": true
+  },
+  "include": ["engine/src", "app", "test", "scripts/*.ts"]
+}
