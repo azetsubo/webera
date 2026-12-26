@@ -19,6 +19,7 @@ export class Game {
 	private view = $("#view");
 	private input = $<HTMLInputElement>("#input");
 	private status = $("#status");
+	private keys = $("#keys");
 
 	public constructor(private info: GameInfo, private leave: () => void) {
 		const on = (target: EventTarget, type: string, f: (e: never) => void) =>
@@ -26,6 +27,10 @@ export class Game {
 		on($("#form"), "submit", (e: Event) => { e.preventDefault(); this.submit(this.input.value); });
 		on(this.view, "click", (e: MouseEvent) => this.click(e, 1));
 		on(this.view, "contextmenu", (e: MouseEvent) => { e.preventDefault(); this.setSkip(true); this.click(e, 2); });
+		on(this.keys, "click", (e: MouseEvent) => {
+			const b = (e.target as Element).closest("button");
+			if (b && this.request?.type === "input") { this.input.value = ""; this.reply({text: b.textContent!, clicked: 1}); }
+		});
 		on($("#skip"), "click", () => this.setSkip(!this.skip));
 		on($("#larger"), "click", () => this.zoom(1.15));
 		on($("#smaller"), "click", () => this.zoom(1 / 1.15));
@@ -47,6 +52,7 @@ export class Game {
 		$("#showdebug").hidden = true;
 		$("#debug").hidden = true;
 		this.request = null;
+		this.showKeys([]);
 		this.setSkip(false);
 		this.screen = new Screen(this.view, log, this.info.id);
 		this.buttons();
@@ -80,6 +86,7 @@ export class Game {
 	}
 	private finish(text: string): void {
 		this.request = null;
+		this.showKeys([]);
 		this.status.textContent = text;
 		this.screen.bottom();
 	}
@@ -117,10 +124,12 @@ export class Game {
 		clearInterval(this.timer);
 		if (r.type === "wait") {
 			if (this.skip && !r.force) { this.reply({text: ""}); return; }
+			this.showKeys([]);
 			this.status.textContent = r.timeout !== undefined && r.force ? "" : "▼ 画面をタップ / Enterで次へ";
 		} else {
 			this.setSkip(false);
 			this.screen.activate(r.keep ?? false);
+			this.showKeys(this.screen.numbers());
 			this.status.textContent = r.mode === "int" ? "数字を入力するか、選択肢をタップ" : "文字を入力";
 			this.input.inputMode = r.mode === "int" ? "numeric" : "text";
 			// スマートフォンでは勝手にキーボードを出さない
@@ -137,6 +146,17 @@ export class Game {
 			};
 			this.timer = window.setInterval(tick, Math.min(100, Math.max(10, r.timeout)));
 		}
+	}
+	/** 画面下の番号ボタン。タッチ操作の端末でだけ見える(style.css) */
+	private showKeys(values: string[]): void {
+		this.keys.replaceChildren(...values.map((v) => {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.textContent = v;
+			return b;
+		}));
+		this.keys.hidden = values.length === 0;
+		this.keys.scrollTop = 0;
 	}
 	private reply(reply: Reply): void {
 		const r = this.request;

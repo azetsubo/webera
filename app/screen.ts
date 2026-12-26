@@ -78,6 +78,11 @@ export class Screen {
 			if (!on) { b.removeAttribute("data-gen"); }
 		}
 	}
+	/** いま選べる選択肢のうち、番号のもの(表示順・重複なし) */
+	public numbers(): string[] {
+		const values = [...this.log.querySelectorAll<HTMLElement>(".button.on")].map((b) => b.dataset.value!);
+		return [...new Set(values.filter((v) => /^[+-]?\d+$/.test(v)))];
+	}
 	/** 入力が確定した。これ以降のボタンは次の世代になる */
 	public advance(): void { this.generation += 1; }
 
