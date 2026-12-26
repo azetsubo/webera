@@ -50,11 +50,46 @@ const NAMED: Record<string, string> = {
 export function colorByName(name: string): string | null { return NAMED[name.toLowerCase()] ?? null; }
 
 function color(v: string): string {
-	const m = /^#([0-9a-f]{6})$/i.exec(v.trim());
-	return m ? m[1].toUpperCase() : colorByName(v.trim()) ?? fail(`HTML_PRINT: 色"${v}"を解釈できません`);
+	const m = /^#0*([0-9a-f]{1,6})$/i.exec(v.trim());
+	return m ? m[1].toUpperCase().padStart(6, "0") : colorByName(v.trim()) ?? fail(`HTML_PRINT: 色"${v}"を解釈できません`);
 }
 
 export type HtmlLine = {align: "LEFT" | "CENTER" | "RIGHT"; pieces: Piece[]};
+
+type Tag = {end: boolean; tag: string; attr: Record<string, string | undefined>};
+const ESCAPED: Record<string, string> = {s: " ", S: "　", t: "\t", n: "\n", "\n": ""};
+
+/**
+ * 文字列とタグに分ける。本家はタグの中を字句解析で読むので、属性の間に空白はなくてもよく、
+ * 属性値の中では\によるエスケープが働き、>も書ける。
+ */
+function* tokens(html: string): Generator<string | Tag> {
+	let i = 0;
+	const eat = (re: RegExp): RegExpExecArray | null => {
+		re.lastIndex = i;
+		const m = re.exec(html);
+		if (m) { i = re.lastIndex; }
+		return m;
+	};
+	while (i < html.length) {
+		const text = eat(/[^<]+/y);
+		if (text) { yield text[0]; continue; }
+		const start = i++;
+		const bad = () => fail(`HTML_PRINT: タグの書式が正しくありません: ${html.slice(start, start + 80)}`);
+		const close = eat(/\/([^>]*)>/y);
+		if (close) { yield {end: true, tag: close[1].trim().toLowerCase(), attr: {}}; continue; }
+		const NAME = /[^\s.+\-*/%=!<>|&^~?#)}\],:({[$\\'"@;]+/y;
+		const tag = eat(NAME)?.[0].toLowerCase() ?? bad();
+		const attr: Tag["attr"] = {};
+		while (!eat(/\s*\/?>/y)) {
+			eat(/\s+/y);
+			const name = eat(NAME)?.[0].toLowerCase() ?? bad();
+			const value = eat(/\s*=\s*(?:'((?:[^'\\]|\\[\s\S])*)'|"((?:[^"\\]|\\[\s\S])*)")/y) ?? bad();
+			attr[name] = unescapeHtml((value[1] ?? value[2]).replace(/\\([\s\S])/g, (_, c: string) => ESCAPED[c] ?? c));
+		}
+		yield {end: false, tag, attr};
+	}
+}
 
 /** HTML_PRINTの書式を行と断片に変換する */
 export function parseHtml(html: string, base: Style, newButton: () => number): HtmlLine[] {
@@ -68,21 +103,16 @@ export function parseHtml(html: string, base: Style, newButton: () => number): H
 	const size = (v: string | undefined) => v === undefined ? undefined : /px$/i.test(v) ?
 		Math.round(parseInt(v) * 100 / 18) : parseInt(v) || 0;
 
-	for (const m of html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<(\/?)([a-z]+)((?:\s+[a-z]+\s*=\s*(?:'[^']*'|"[^"]*"))*)\s*\/?>|([^<]+)|</gi)) {
-		if (m[4] !== undefined) {
-			for (const [i, t] of m[4].split(/\r\n|\n/).entries()) {
+	for (const t of tokens(html.replace(/<!--[\s\S]*?-->/g, ""))) {
+		if (typeof t === "string") {
+			for (const [i, line] of t.split(/\r\n|\n/).entries()) {
 				if (i > 0) { flush(); }
-				if (t !== "") { pieces.push({text: unescapeHtml(t), style: style(), ...button}); delete button.pos; }
+				if (line !== "") { pieces.push({text: unescapeHtml(line), style: style(), ...button}); delete button.pos; }
 			}
 			continue;
 		}
-		if (m[2] === undefined) { fail("HTML_PRINT: タグの書式が正しくありません"); }
-		const tag = m[2].toLowerCase();
-		const attr: Record<string, string | undefined> = {};
-		for (const a of m[3].matchAll(/([a-z]+)\s*=\s*(?:'([^']*)'|"([^"]*)")/gi)) {
-			attr[a[1].toLowerCase()] = unescapeHtml(a[2] ?? a[3]);
-		}
-		if (m[1] === "/") {
+		const {tag, attr} = t;
+		if (t.end) {
 			if (/^(b|i|u|s|font)$/.test(tag) && styles.length > 1) { styles.pop(); }
 			if (tag === "button" || tag === "nonbutton") { button = {}; }
 			if (tag === "p") { flush(); align = "LEFT"; }

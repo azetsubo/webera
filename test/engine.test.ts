@@ -631,3 +631,20 @@ test("設定ファイルを読めていない時は知らせる", () => {
 	assert.match(title("PRINTL a", "", {"EMUERA.CONFIG": "���::1\nabc:2"}).warnings[0], /知っている設定が1つもありません。先頭: /);
 	assert.deepEqual(title("PRINTL a", "", {"EMUERA.CONFIG": "フォントサイズ:20"}).warnings, []);
 });
+
+test("HTML_PRINTのタグは、本家と同じく字句解析で読む", () => {
+	const html = (s: string) => {
+		const r = new Run({"ERB/A.ERB": `@SYSTEM_TITLE\nHTML_PRINT @"${s}"\nINPUT`});
+		return {error: r.error?.message, pieces: r.lines.flatMap((l) => l.pieces)};
+	};
+	// 属性の間に空白がない
+	const img = html("<img src='時計'height='200'width = '100'ypos='-50'>").pieces[0].img!;
+	assert.deepEqual([img.src, img.height, img.width, img.ypos], ["時計", 200, 100, -50]);
+	// 値の中の>
+	const button = html("<button value='1'title='a>b'>x</button >").pieces[0];
+	assert.deepEqual([button.value, button.title, button.text], ["1", "a>b", "x"]);
+	assert.equal(html("<font color='#ff'>x</font>").pieces[0].style.color, "0000FF");
+	assert.match(html("a<img src=時計>").error!, /タグの書式が正しくありません: <img src=時計>/);
+	assert.match(html("a < b").error!, /タグの書式が正しくありません: < b/);
+	assert.match(html("<img src='a'").error!, /タグの書式が正しくありません/);
+});
