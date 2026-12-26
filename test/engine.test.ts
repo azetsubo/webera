@@ -572,3 +572,16 @@ PRINTVL Y ;コメント
 PRINTVL "x;y", Y ;コメント
 HTML_PRINT '<b>太</b>;`, ['(5)a;b "c" 6, 終', "5", "x;y5", "太;"]);
 });
+
+test("命令の引数は記号で始まってもよい", () => {
+	out(`A = 3
+PRINTL ::::::::
+PRINTL :::;:::
+PRINTL = 見出し =
+PRINTL  += x
+PRINTFORML :{A}:
+PRINTFORML == {A} ==
+PRINTL
+A += 1
+PRINTVL A`, ["::::::::", ":::;:::", "= 見出し =", " += x", ":3:", "== 3 ==", "", "4"]);
+});

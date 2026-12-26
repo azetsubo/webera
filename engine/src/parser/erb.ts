@@ -49,7 +49,8 @@ export class Cursor {
 			const block = blocks.get(name);
 			if (block !== undefined) { return block(line, arg, this); }
 			const command = commands.get(name);
-			if (command !== undefined && !/^[\s　]*(?:=(?!=)|[+\-*/%&|^']=|:)/.test(arg)) { return command(line, arg); }
+			// 命令名の後に空白があれば、続きが : や = でも命令として扱うのがEmueraの仕様
+			if (command !== undefined && !/^(?:=(?!=)|[+\-*/%&|^']=|:)/.test(arg)) { return command(line, arg); }
 			return new Assign(line);
 		} catch (e) {
 			this.i = save;
