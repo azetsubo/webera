@@ -12,7 +12,7 @@ mkdirSync(OUT, {recursive: true});
 cpSync("public", OUT, {recursive: true});
 
 const common = {bundle: true, format: "esm", target: "es2022", minify: true, legalComments: "none", logLevel: "warning"};
-await build({...common, entryPoints: {main: "app/main.ts", worker: "app/worker.ts"}, outdir: OUT});
+await build({...common, entryPoints: {main: "app/main.ts", worker: "app/worker.ts", unzip: "app/unzip.ts"}, outdir: OUT});
 for (const s of [192, 512]) { writeFileSync(join(OUT, `icon-${s}.png`), icon(s)); }
 writeFileSync(join(OUT, "licenses.txt"), "\uFEFF" + [
 	"webera は eraJS (MIT) を改変し、Emuera / Emuera.EM の仕様とソースコードを参考に作り直したものです。\nEmuera本体ではなく、Emueraの作者とは無関係です。",

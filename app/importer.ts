@@ -1,9 +1,9 @@
-import {unzip} from "fflate";
 import {addGame, type Files, type GameInfo} from "./storage";
 import {decodeText} from "./text";
 
 const CODE = /\.(erb|erh|erd|csv|als|config|txt|json|xml)$/i;
 const ASSET = /\.(png|jpe?g|gif|bmp|webp|mp3|ogg|wav|m4a|aac|opus|flac)$/i;
+export const wanted = (name: string) => CODE.test(name) || ASSET.test(name);
 
 /** 古いツールで作られたZIPは、ファイル名がShift_JISのまま入っている */
 function fixName(name: string): string {
@@ -16,15 +16,25 @@ export async function fromZip(file: File): Promise<Files> {
 	if (data[0] !== 0x50 || data[1] !== 0x4B) {
 		throw new Error("ZIPファイルではありません。7zやrarの場合は、展開してからZIPに圧縮し直してください。");
 	}
-	return new Promise((ok, ng) => unzip(data, {filter: (f) => CODE.test(f.name) || ASSET.test(f.name)}, (e, r) => {
-		if (e) { ng(new Error(`ZIPを展開できません: ${e.message}`)); return; }
-		ok(new Map(Object.entries(r).map(([k, v]) => [fixName(k), v as Uint8Array<ArrayBuffer>])));
-	}));
+	const worker = new Worker("unzip.js", {type: "module"});
+	try {
+		const files = await new Promise<[string, Uint8Array<ArrayBuffer>][]>((ok, ng) => {
+			worker.onmessage = (e: MessageEvent<{files?: [string, Uint8Array<ArrayBuffer>][]; error?: string}>) => {
+				if (e.data.files) { ok(e.data.files); } else { ng(new Error(`ZIPを展開できません: ${e.data.error}`)); }
+			};
+			worker.onerror = (e) => ng(new Error(`ZIPを展開できません: ${e.message || "展開処理を開始できませんでした"}`));
+			worker.onmessageerror = () => ng(new Error("ZIPを展開できません: 展開結果を受け取れませんでした"));
+			worker.postMessage(data, [data.buffer]);
+		});
+		return new Map(files.map(([k, v]) => [fixName(k), v]));
+	} finally {
+		worker.terminate();
+	}
 }
 export async function fromFolder(list: FileList): Promise<Files> {
 	const out: Files = new Map();
 	for (const f of list) {
-		if (CODE.test(f.name) || ASSET.test(f.name)) { out.set(f.webkitRelativePath || f.name, new Uint8Array(await f.arrayBuffer())); }
+		if (wanted(f.name)) { out.set(f.webkitRelativePath || f.name, new Uint8Array(await f.arrayBuffer())); }
 	}
 	return out;
 }

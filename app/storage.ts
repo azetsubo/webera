@@ -1,6 +1,8 @@
 // ゲーム本体とセーブデータはすべて端末内のIndexedDBに置く。外部へは送信しない。
 export type GameInfo = {id: string; title: string; added: number; played: number; files: number; bytes: number};
 export type Files = Map<string, Uint8Array<ArrayBuffer>>;
+/** 1件の値には大きさの上限(Chromeで約127MB)があるため、中身は1つのBlobにつなげて持つ */
+type Packed = {index: [path: string, size: number][]; body: Blob};
 
 let opened: Promise<IDBDatabase> | undefined;
 function db(): Promise<IDBDatabase> {
@@ -8,7 +10,7 @@ function db(): Promise<IDBDatabase> {
 		const r = indexedDB.open("webera", 1);
 		r.onupgradeneeded = () => {
 			r.result.createObjectStore("games", {keyPath: "id"});
-			r.result.createObjectStore("code"); // id -> スクリプト類をまとめたMap
+			r.result.createObjectStore("code"); // id -> スクリプト類をまとめたPacked (以前の版ではFiles)
 			r.result.createObjectStore("assets"); // [id, パス] -> 画像・音声
 			r.result.createObjectStore("saves"); // [id, ファイル名] -> 文字列
 		};
@@ -19,7 +21,7 @@ function db(): Promise<IDBDatabase> {
 const wrap = <T>(r: IDBRequest<T>) => new Promise<T>((ok, ng) => { r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); });
 async function write(stores: string[], f: (t: IDBTransaction) => void): Promise<void> {
 	const t = (await db()).transaction(stores, "readwrite");
-	const done = new Promise<void>((ok, ng) => { t.oncomplete = () => ok(); t.onabort = t.onerror = () => ng(t.error); });
+	const done = new Promise<void>((ok, ng) => { t.oncomplete = () => ok(); t.onabort = t.onerror = () => ng(t.error ?? new Error("端末に保存できませんでした")); });
 	f(t);
 	return done;
 }
@@ -30,9 +32,10 @@ export async function listGames(): Promise<GameInfo[]> {
 	return list.sort((a, b) => (b.played || b.added) - (a.played || a.added));
 }
 export async function addGame(info: GameInfo, code: Files, assets: Files): Promise<void> {
+	const packed: Packed = {index: [...code].map(([k, v]) => [k, v.length]), body: new Blob([...code.values()])};
 	await write(["games", "code", "assets"], (t) => {
 		t.objectStore("assets").delete(range(info.id));
-		t.objectStore("code").put(code, info.id);
+		t.objectStore("code").put(packed, info.id);
 		for (const [path, data] of assets) { t.objectStore("assets").put(new Blob([data]), [info.id, path]); }
 		t.objectStore("games").put(info);
 	});
@@ -45,7 +48,11 @@ export const deleteGame = (id: string) => write(["games", "code", "assets", "sav
 	t.objectStore("saves").delete(range(id));
 });
 export async function loadCode(id: string): Promise<Files | undefined> {
-	return wrap<Files | undefined>((await db()).transaction("code").objectStore("code").get(id));
+	const v = await wrap<Packed | Files | undefined>((await db()).transaction("code").objectStore("code").get(id));
+	if (!v || v instanceof Map) { return v; }
+	const body = new Uint8Array(await v.body.arrayBuffer());
+	let at = 0;
+	return new Map(v.index.map(([k, size]) => [k, body.subarray(at, at += size)]));
 }
 export async function loadAsset(id: string, path: string): Promise<Blob | undefined> {
 	return wrap<Blob | undefined>((await db()).transaction("assets").objectStore("assets").get([id, path]));
