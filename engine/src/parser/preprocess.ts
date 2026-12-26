@@ -76,7 +76,7 @@ export function preprocess(file: string, raw: string, macros: Set<string>, renam
 
 	function push(line: number, text: string) {
 		if (rename.size > 0 && text.includes("[[")) {
-			text = text.replace(/\[\[([^\]]+)\]\]/g, (all, key: string) => rename.get(key) ?? all);
+			text = text.replace(/\[\[([^\]]+)\]\]/g, (all, key: string) => rename.get(key.trim()) ?? all);
 		}
 		const name = commandName(text);
 		if (!RAW.test(name)) {

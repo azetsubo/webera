@@ -614,3 +614,20 @@ test("サブフォルダは、指定がない時と必要な時に読む", () =>
 	assert.match(no.error!.message, /関数@F1が見つかりません\(ERB\/SUB\/B\.ERBにありますが、設定「サブディレクトリを検索する」/);
 	assert.match(title("PRINTVL F5()", "@F5(ARGS = '')\n#FUNCTION\nRETURNF 1").error!.message, /T\.ERB:4の定義を読めませんでした/);
 });
+
+test("[[名前]]は、設定がなくても_Rename.csvで置き換える", () => {
+	const code = "SELECTCASE 9\nCASE [[橙]]\nPRINTL 橙です\nCASEELSE\nPRINTL 違う\nENDSELECT\nPRINTFORML {[[ 橙 ]] + 1}";
+	const csv = {"CSV/_RENAME.CSV": ";変換先,名前\n9, 橙\n"};
+	for (const [conf, count] of [["", 1], ["_Rename.csvを利用する:NO", 1], ["_Rename.csvを利用する:YES", 0]] as const) {
+		const r = title(code, "", {...csv, "EMUERA.CONFIG": conf});
+		assert.deepEqual(r.text, ["橙です", "10"]);
+		assert.equal(r.warnings.length, count);
+	}
+	assert.match(title("PRINTVL [[藍]]", "", csv).error!.message, /\[\[藍\]\]を置き換えられません\(_Rename\.csvに載っていません\)/);
+	assert.match(title("PRINTVL [[藍]]").error!.message, /_Rename\.csvがありません/);
+});
+
+test("設定ファイルを読めていない時は知らせる", () => {
+	assert.match(title("PRINTL a", "", {"EMUERA.CONFIG": "���::1\nabc:2"}).warnings[0], /知っている設定が1つもありません。先頭: /);
+	assert.deepEqual(title("PRINTL a", "", {"EMUERA.CONFIG": "フォントサイズ:20"}).warnings, []);
+});

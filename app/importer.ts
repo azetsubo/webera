@@ -40,20 +40,33 @@ export async function fromFolder(list: FileList): Promise<Files> {
 	return out;
 }
 
-/** ERBフォルダを持つ場所をゲームの最上位とみなし、そこからの相対パスにそろえる */
+/**
+ * ERBフォルダを持つ場所をゲームの最上位とみなし、そこからの相対パスにそろえる。
+ * 途中の階層にerbという名前のフォルダがあっても間違えないよう、CSVフォルダや設定ファイルが並ぶ場所を優先する。
+ */
 export function locate(files: Files): Files {
 	const count = new Map<string, number>();
 	const norm = [...files].map(([k, v]) => [k.replace(/\\/g, "/").replace(/^(\.?\/)+/, ""), v] as const);
-	for (const [k] of norm) {
-		const m = /^(.*?\/)?erb\/.*\.erb$/i.exec(k);
-		if (m) { count.set(m[1] ?? "", (count.get(m[1] ?? "") ?? 0) + 1); }
+	const upper = norm.map(([k]) => k.toUpperCase());
+	for (const k of upper) {
+		if (!k.endsWith(".ERB")) { continue; }
+		for (const m of k.matchAll(/(?<=^|\/)ERB\//g)) { const root = k.slice(0, m.index); count.set(root, (count.get(root) ?? 0) + 1); }
 	}
-	const root = [...count].sort((a, b) => b[1] - a[1])[0];
-	if (!root) { throw new Error("ERBフォルダが見つかりません。Emuera用ゲームのフォルダ(CSVとERBを含む)を選んでください。"); }
+	const marked = new Set<string>();
+	for (const k of upper) {
+		const m = /^(.*\/)?EMUERA\.CONFIG$/.exec(k);
+		if (m) { marked.add(m[1] ?? ""); }
+		for (const c of k.matchAll(/(?<=^|\/)CSV\//g)) { marked.add(k.slice(0, c.index)); }
+	}
+	const root = [...count].sort(([p, n], [q, m]) => Number(marked.has(q)) - Number(marked.has(p)) || m - n || p.length - q.length)[0]?.[0];
+	if (root === undefined) { throw new Error("ERBフォルダが見つかりません。Emuera用ゲームのフォルダ(CSVとERBを含む)を選んでください。"); }
 	const out: Files = new Map();
-	for (const [k, v] of norm) {
-		if (k.toLowerCase().startsWith(root[0].toLowerCase())) { out.set(k.slice(root[0].length).toUpperCase(), v); }
+	for (const [i, [, v]] of norm.entries()) {
+		if (upper[i].startsWith(root)) { out.set(upper[i].slice(root.length), v); }
 	}
+	// 設定ファイルだけ別の階層に1つある時は、それを使う
+	const configs = upper.flatMap((k, i) => /(^|\/)EMUERA\.CONFIG$/.test(k) ? [norm[i][1]] : []);
+	if (!out.has("EMUERA.CONFIG") && configs.length === 1) { out.set("EMUERA.CONFIG", configs[0]); }
 	return out;
 }
 

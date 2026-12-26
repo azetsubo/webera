@@ -1,6 +1,6 @@
 import {convertSave} from "./emuerasave";
 import {Game} from "./game";
-import {fromFolder, fromZip, install} from "./importer";
+import {fromFolder, fromZip, install, locate} from "./importer";
 import {deleteGame, type Files, type GameInfo, listGames, loadSaves, putSave, updateGame} from "./storage";
 import {decodeText} from "./text";
 import type {FromWorker, ToWorker} from "./worker";
@@ -53,13 +53,15 @@ async function add(read: () => Promise<Files>, name: string): Promise<void> {
 		const files = await read();
 		void navigator.storage?.persist?.();
 		const info = await install(files, name);
+		const note = [...locate(files).keys()].some((k) => /^(EMUERA|CSV\/_?DEFAULT)\.CONFIG$/.test(k)) ? "" :
+			"。emuera.configが入っていないため、文字の大きさや画面幅などは既定値になります";
 		const same = (await listGames()).find((g) => g.title === info.title && g.id !== info.id);
 		if (same && confirm(`「${info.title}」は既に登録されています。\nセーブデータを残したまま、新しい内容に更新しますか？\n(キャンセルすると別のゲームとして追加します)`)) {
 			await deleteGame(info.id);
 			await install(files, name, same);
-			message(`「${info.title}」を更新しました`);
+			message(`「${info.title}」を更新しました${note}`);
 		} else {
-			message(`「${info.title}」を追加しました`);
+			message(`「${info.title}」を追加しました${note}`);
 		}
 	} catch (e) {
 		message((e as Error).name === "QuotaExceededError" ? "端末の空き容量が足りません" : (e as Error).message, true);

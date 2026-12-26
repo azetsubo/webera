@@ -14,10 +14,12 @@ export function defaultConfig() {
 		pband: 4, relation: 0,
 		/** GETCONFIG用に元の項目も保持する */
 		raw: new Map<string, string>(),
+		/** 設定ファイルに値が書かれていた項目 */
+		given: new Set<string>(),
 	};
 }
 
-type Key = Exclude<keyof Config, "raw">;
+type Key = Exclude<keyof Config, "raw" | "given">;
 const ITEMS: Array<[Key, string, string]> = [
 	["foreColor", "文字色", "Text color"], ["backColor", "背景色", "Background color"],
 	["focusColor", "選択中文字色", "Highlight color"], ["fontName", "フォント名", "Font name"],
@@ -41,6 +43,18 @@ const ITEMS: Array<[Key, string, string]> = [
 	["relation", "RELATIONの初期値", "Default RELATION"],
 ];
 
+/** 版や翻訳による表記の違い */
+const ALIAS: Record<string, Key> = {
+	"Search files in subfolders": "searchSubdirectory", "Use _Rename.csv": "useRename", "Use _Replace.csv": "useReplace",
+	"Letter Color": "foreColor", "Selected letters": "focusColor", "Distance between lines": "lineHeight",
+};
+/** 全角・半角、大文字・小文字、空白の違いは無視する */
+const plain = (s: string) => s.normalize("NFKC").toUpperCase().replace(/\s+/g, "");
+const KEYS = new Map<string, Key>([
+	...Object.entries(ALIAS).map(([n, k]) => [plain(n), k] as const),
+	...ITEMS.flatMap(([k, ja, en]) => [[plain(ja), k], [plain(en), k]] as const),
+]);
+
 /** emuera.config("項目:値")と _Replace.csv("項目,値")を読み込む */
 export function readConfig(config: Config, text: string, sep: ":" | ","): void {
 	for (const line of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
@@ -51,9 +65,9 @@ export function readConfig(config: Config, text: string, sep: ":" | ","): void {
 		const raw = line.slice(at + 1);
 		const value = raw.trim();
 		config.raw.set(name.toUpperCase(), value);
-		const item = ITEMS.find(([, ja, en]) => ja === name || en.toUpperCase() === name.toUpperCase());
-		if (item == null || value === "") { continue; }
-		const key = item[0];
+		const key = KEYS.get(plain(name));
+		if (key === undefined || value === "") { continue; }
+		config.given.add(key);
 		const old = config[key];
 		const target = config as unknown as Record<string, unknown>;
 		if (key.endsWith("Color")) {

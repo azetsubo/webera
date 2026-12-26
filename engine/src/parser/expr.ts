@@ -23,7 +23,7 @@ const TRIPLE: Record<string, () => Expr> = {
 
 /** #DEFINE の中身。パーサーが識別子を読んだ時に展開する */
 export const macros = new Map<string, string>();
-export const parserOption = {ignoreTriple: false};
+export const parserOption = {ignoreTriple: false, noRename: ""};
 
 type Ctx = {noEqual?: boolean; percent?: boolean; noTernary?: boolean};
 
@@ -138,6 +138,8 @@ export default class ExprParser {
 		const id = this.ident();
 		if (id == null) {
 			if (this.i < this.s.length && /[0-9("@+\-!~]/.test(this.s[this.i])) { return this.unary({}); }
+			const name = /^\[\[[^\]]+\]\]/.exec(this.s.slice(this.i));
+			if (name) { fail(`${name[0]}を置き換えられません(${parserOption.noRename})`); }
 			return fail(`式として解釈できません: ${this.s.slice(this.i, this.i + 20)}`);
 		}
 		this.ws();

@@ -45,8 +45,8 @@ function needSubdirectory(all: Array<readonly [string, string]>, config: Config)
 	const sub = erb.filter(([p]) => !isTop(p));
 	if (config.searchSubdirectory || sub.length === 0) { return null; }
 	const done = `ため、サブフォルダのERB ${sub.length}ファイルも読み込みました`;
-	if (!config.raw.get("サブディレクトリを検索する") && !config.raw.get("SEARCH SUBFOLDERS")) {
-		return `設定「サブディレクトリを検索する」の指定がない${done}`;
+	if (!config.given.has("searchSubdirectory")) {
+		return `設定「サブディレクトリを検索する」の指定がない${done}` + (all.some(([p]) => p === "EMUERA.CONFIG") ? "" : "(ERBフォルダと同じ場所にemuera.configがありません)");
 	}
 	// NOと指定されていても、直下のファイルがサブフォルダにしかない関数を使っていれば、読まないと動かない
 	const only = new Set(sub.flatMap(([, t]) => functionNames(t)));
@@ -75,11 +75,23 @@ export function compile(files: Map<string, string>, onProgress?: (done: number, 
 		const f = names.map((n) => all.find(([p]) => base(p) === n)).find((x) => x);
 		if (f) { readConfig(config, f[1], ":"); }
 	}
+	// 設定が効かない時に原因が分かるよう、読めていなければ知らせる
+	const conf = all.find(([p]) => p === "EMUERA.CONFIG");
+	if (conf && conf[1].trim() !== "" && config.given.size === 0) {
+		warnings.push(`emuera.configはありますが、知っている設定が1つもありません。先頭: ${conf[1].slice(0, 80).replace(/\s+/g, " ")}`);
+	}
 	const replace = all.find(([p]) => base(p) === "_REPLACE.CSV");
 	if (replace && config.useReplace) { readConfig(config, replace[1], ","); }
 	const rename = new Map<string, string>();
 	const renameFile = all.find(([p]) => base(p) === "_RENAME.CSV");
-	if (renameFile && config.useRename) { for (const [to, from] of rows(renameFile[1])) { if (from) { rename.set(from, to); } } }
+	// 本家は「_Rename.csvを利用する」がYESの時だけ使うが、使わないと[[名前]]の行は必ずエラーになるので、表があれば使う
+	if (renameFile) {
+		for (const [to, from] of rows(renameFile[1])) { if (from) { rename.set(from, to); } }
+		if (!config.useRename && all.some(([p, t]) => /^ERB\/.*\.ER[BH]$/.test(p) && [...t.matchAll(/\[\[([^\]]+)\]\]/g)].some((m) => rename.has(m[1].trim())))) {
+			warnings.push("設定「_Rename.csvを利用する」はYESではありませんが、スクリプトが[[名前]]の置き換えを使っているため利用しました");
+		}
+	}
+	parserOption.noRename = renameFile ? "_Rename.csvに載っていません" : "CSVフォルダに_Rename.csvがありません";
 	parserOption.ignoreTriple = config.ignoreTriple;
 
 	const notice = needSubdirectory(all, config);
