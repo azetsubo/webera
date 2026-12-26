@@ -17,11 +17,15 @@ export type FromWorker =
 	| {type: "savefailed"; message: string}
 	| {type: "exported"; zip: Uint8Array<ArrayBuffer>; count: number}
 	| {type: "error"; message: string};
-export type ToWorker = {type: "start"; id: string} | {type: "export"; id: string} | {type: "reply"; reply: Reply} | {type: "title"};
+export type ToWorker = {type: "start"; id: string} | {type: "export"; id: string} | {type: "reply"; reply: Reply} | {type: "title"}
+	/** 桁数を変える。nullはゲームの指定どおり */
+	| {type: "columns"; columns: number | null}
+	/** readyを受けて画面の準備ができた。ゲームを始める */
+	| {type: "begin"};
 
 const post = (m: FromWorker) => self.postMessage(m);
 let gen: Generator<Request, {restart: boolean}, Reply> | undefined;
-let toTitle: (() => typeof gen) | undefined;
+let vm: ReturnType<typeof compile>["vm"];
 
 function step(reply: Reply): void {
 	try {
@@ -78,15 +82,9 @@ async function start(id: string): Promise<void> {
 	const assets = new Set(await assetNames(id));
 	const sprites = parseSprites(code);
 	await measure(id, sprites, assets);
-	const {vm, warnings} = compile(scripts(code), (done, total) => post({type: "progress", text: `スクリプトを解析しています… ${done}/${total}`}));
+	const compiled = compile(scripts(code), (done, total) => post({type: "progress", text: `スクリプトを解析しています… ${done}/${total}`}));
+	vm = compiled.vm;
 	const c = vm.config;
-	post({
-		type: "ready", sprites, warnings,
-		settings: {
-			columns: vm.columns, fontSize: c.fontSize, lineHeight: c.lineHeight, fontName: c.fontName,
-			foreColor: c.foreColor, focusColor: c.focusColor, maxLog: c.maxLog,
-		},
-	});
 	const upper = (p: string) => p.replace(/\\/g, "/").toUpperCase();
 	gen = vm.start({
 		getFile: (n) => saves.get(n),
@@ -101,13 +99,20 @@ async function start(id: string): Promise<void> {
 		exists: (p) => assets.has(upper(p)) || code.has(upper(p)),
 		gameText: (p) => { const d = code.get(upper(p)); return d && decodeText(d); },
 	});
-	toTitle = () => vm.toTitle();
-	step(null);
+	post({
+		type: "ready", sprites, warnings: compiled.warnings,
+		settings: {
+			columns: vm.columns, fontSize: c.fontSize, lineHeight: c.lineHeight, fontName: c.fontName,
+			foreColor: c.foreColor, focusColor: c.focusColor, maxLog: c.maxLog,
+		},
+	});
 }
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
 	const m = e.data;
 	if (m.type === "reply") { step(m.reply); return; }
-	if (m.type === "title") { post({type: "title"}); gen = toTitle!(); step(null); return; }
+	if (m.type === "title") { post({type: "title"}); gen = vm.toTitle(); step(null); return; }
+	if (m.type === "columns") { vm.setColumns(m.columns); return; }
+	if (m.type === "begin") { step(null); return; }
 	(m.type === "export" ? exportSaves(m.id) : start(m.id)).catch((err: unknown) => post({type: "error", message: err instanceof EraJSError ? err.describe() : String((err as Error).message ?? err)}));
 };

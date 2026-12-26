@@ -7,7 +7,7 @@ export class Run {
 	public warnings: string[];
 	public requests: Request[] = [];
 	public done = false;
-	private vm;
+	public vm;
 	public error?: EraJSError;
 	private gen;
 	public constructor(files: Record<string, string>, saves?: Map<string, string>) {

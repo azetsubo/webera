@@ -339,11 +339,27 @@ export default class VM {
 		return i >= 0 && i < this.globalMap.get("ITEMSALES")!.size && this.int("ITEMSALES", i) !== 0n && this.csvName("ITEM", i) !== "";
 	}
 	public get columns(): number { return Math.floor(this.config.windowWidth / (this.config.fontSize / 2)); }
+	private specified: {windowWidth: number; printCPerLine: number} | null = null;
+	/** 利用者の設定で、ゲームの指定より狭くしている */
+	public narrowed = false;
+	/** 画面の桁数(半角)を変える。nullでゲームの指定に戻す。狭い時は、横に並べる項目の数も減らす */
+	public setColumns(n: number | null): void {
+		const c = this.config;
+		const {windowWidth, printCPerLine} = this.specified ??= {windowWidth: c.windowWidth, printCPerLine: c.printCPerLine};
+		c.windowWidth = windowWidth;
+		c.printCPerLine = printCPerLine;
+		this.narrowed = n !== null && n < this.columns;
+		if (n === null || n === this.columns) { return; }
+		// 「この数 - 1」で割るゲームがあるので、2より減らさない
+		if (this.narrowed) { c.printCPerLine = Math.min(printCPerLine, Math.max(2, Math.floor(n / (c.printCLength + 1)))); }
+		c.windowWidth = Math.ceil(n * c.fontSize / 2);
+	}
 	public repeatToWidth(s: string): string {
 		if (s === "") { return fail("空文字列は繰り返せません"); }
 		return s.repeat(Math.max(1, Math.floor(this.columns / byteLen(s))));
 	}
 	public configValue(name: string): string {
+		if (/^(ウィンドウ幅|WINDOW WIDTH)$/i.test(name)) { return String(this.config.windowWidth); }
 		const v = this.config.raw.get(name.toUpperCase());
 		if (v !== undefined) { return v; }
 		const defaults: Record<string, string> = {

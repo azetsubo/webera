@@ -774,3 +774,18 @@ THROW 停止`, "ERB/A.ERH": "#DIM G"});
 		assert.equal(r.lines[0].pieces[0].style.color, "C0C0C0");
 	}
 });
+
+test("画面の桁数を途中で変え、元に戻せる", () => {
+	const body = 'PRINTFORML {STRLENS(DRAWLINESTR)},{CLIENTWIDTH()},%GETCONFIGS("ウィンドウ幅")%,{PRINTCPERLINE()}\nINPUT\n';
+	const r = new Run({"ERB/A.ERB": "@SYSTEM_TITLE\n" + body.repeat(5), "EMUERA.CONFIG": "ウィンドウ幅:1005\nフォントサイズ:15\nPRINTCを並べる数:5"});
+	for (const n of [56, 160, 40, null]) { r.vm.setColumns(n); r.send("0"); }
+	assert.deepEqual(r.text.filter((t) => t.includes(",")), ["134,1005,1005,5", "56,420,420,2", "160,1200,1200,5", "40,300,300,2", "134,1005,1005,5"]);
+	// 狭くしている間だけ、負の回数の繰り返しを空にする(本家はエラー)
+	const s = new Run({"ERB/A.ERB": '@SYSTEM_TITLE\nINPUT\nPRINTFORML <%"-" * (STRLENS(DRAWLINESTR) - 60)%>\nINPUT\nPRINTFORML %"-" * -1%'});
+	s.vm.setColumns(56);
+	s.send("0");
+	assert.equal(s.text.at(-1), "<>");
+	s.vm.setColumns(null);
+	s.send("0");
+	assert.match(s.error!.message, /負/);
+});

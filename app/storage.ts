@@ -1,5 +1,7 @@
 // ゲーム本体とセーブデータはすべて端末内のIndexedDBに置く。外部へは送信しない。
-export type GameInfo = {id: string; title: string; added: number; played: number; files: number; bytes: number};
+export type GameInfo = {id: string; title: string; added: number; played: number; files: number; bytes: number;
+	/** 桁数を画面に合わせる(なければゲームの指定どおり) */
+	fitColumns?: boolean};
 export type Files = Map<string, Uint8Array<ArrayBuffer>>;
 /** 1件の値には大きさの上限(Chromeで約127MB)があるため、中身は1つのBlobにつなげて持つ */
 type Packed = {index: [path: string, size: number][]; body: Blob};

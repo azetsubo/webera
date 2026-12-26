@@ -10,6 +10,8 @@ function kind(c: number): 1 | 2 | 3 {
 	return 3;
 }
 
+const MIN_COLUMNS = 40;
+
 /** ゲーム画面。半角=0.5文字、全角=1文字の升目を保って行を並べる */
 export class Screen {
 	private lines: HTMLElement[] = [];
@@ -23,12 +25,19 @@ export class Screen {
 	public zoom = Number(localStorage.getItem("zoom")) || 1;
 	public wrap = localStorage.getItem("wrap") === "1";
 
-	public constructor(private view: HTMLElement, private log: HTMLElement, private id: string) {
+	private observer: ResizeObserver;
+	/** 桁数を画面に合わせている時の値。ゲームの指定どおりならnull */
+	public columns: number | null | undefined;
+
+	/** resizeは桁数が決まった時と変わった時に呼ばれる */
+	public constructor(private view: HTMLElement, private log: HTMLElement, private id: string, private auto: boolean, private resize: (columns: number | null) => void) {
 		this.island = document.createElement("div");
 		this.island.className = "island";
 		view.append(this.island);
-		new ResizeObserver(() => { const b = this.atBottom(); this.fit(); if (b) { this.bottom(); } }).observe(view);
+		this.observer = new ResizeObserver(() => { const b = this.atBottom(); this.fit(); if (b) { this.bottom(); } });
+		this.observer.observe(view);
 	}
+	public dispose(): void { this.observer.disconnect(); this.island.remove(); }
 
 	public setup(s: Settings, sprites: Map<string, Sprite>): void {
 		this.settings = s;
@@ -48,11 +57,15 @@ export class Screen {
 	}
 
 	public fit(): void {
-		if (!this.settings) { return; }
-		const em = this.settings.columns / 2;
+		if (!this.settings || this.view.clientWidth === 0) { return; }
+		let em = this.settings.columns / 2;
 		const inner = this.view.clientWidth - 12;
 		// 画面が十分広ければゲーム指定の文字サイズまで広げる
 		const size = Math.min(inner / (em + 0.05), Math.max(this.settings.fontSize, 18)) * this.zoom;
+		// 全角の途中で終わらないように偶数にする。狭すぎるとゲームの計算が負になって止まるので、下限より先は横スクロールにする
+		const columns = this.auto ? Math.max(MIN_COLUMNS, Math.floor(inner / size - 0.05 + 1e-6) * 2) : null;
+		if (columns !== null) { em = columns / 2; }
+		if (columns !== this.columns) { this.columns = columns; this.resize(columns); }
 		this.log.style.fontSize = `${size}px`;
 		this.log.style.lineHeight = String(Math.max(1, this.settings.lineHeight / this.settings.fontSize));
 		this.log.style.width = this.wrap ? `${Math.min(em + 0.05, inner / size)}em` : `${em + 0.05}em`;
@@ -64,6 +77,7 @@ export class Screen {
 		this.fit();
 	}
 	public setWrap(w: boolean): void { this.wrap = w; localStorage.setItem("wrap", w ? "1" : "0"); this.fit(); }
+	public setAuto(on: boolean): void { this.auto = on; this.fit(); }
 	public atBottom(): boolean { return this.view.scrollHeight - this.view.scrollTop - this.view.clientHeight < 40; }
 	public bottom(): void { this.view.scrollTop = this.view.scrollHeight; }
 
@@ -101,7 +115,7 @@ export class Screen {
 					const div = document.createElement("div");
 					div.className = "rule";
 					const width = [...o.value].reduce((n, c) => n + (kind(c.codePointAt(0)!) === 1 ? 1 : 2), 0);
-					div.append(this.span(o.value.repeat(Math.max(1, Math.floor(this.settings.columns / width))), o.style));
+					div.append(this.span(o.value.repeat(Math.max(1, Math.floor((this.columns ?? this.settings.columns) / width))), o.style));
 					this.lines.push(div);
 					frag.append(div);
 					break;

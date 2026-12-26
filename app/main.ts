@@ -37,7 +37,8 @@ async function render(): Promise<void> {
 }
 
 async function open(g: GameInfo): Promise<void> {
-	await updateGame({...g, played: Date.now()});
+	g = {...g, played: Date.now()};
+	await updateGame(g);
 	document.body.dataset.page = "game";
 	document.title = g.title;
 	new Game(g, () => {

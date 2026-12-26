@@ -1,6 +1,6 @@
 import type {Output, Reply, Request} from "../engine/src/index";
 import {Screen} from "./screen";
-import {type GameInfo, loadAsset} from "./storage";
+import {type GameInfo, loadAsset, updateGame} from "./storage";
 import type {FromWorker, ToWorker} from "./worker";
 
 const $ = <T extends HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!;
@@ -52,6 +52,14 @@ export class Game {
 		on($("#larger"), "click", () => this.zoom(1.15));
 		on($("#smaller"), "click", () => this.zoom(1 / 1.15));
 		on($("#wrap"), "click", () => { this.screen.setWrap(!this.screen.wrap); this.buttons(); this.screen.bottom(); });
+		on($("#columns"), "click", () => {
+			this.info.fitColumns = !this.info.fitColumns;
+			void updateGame(this.info);
+			this.screen.setAuto(this.info.fitColumns);
+			this.buttons();
+			this.screen.bottom();
+			this.status.textContent = (this.info.fitColumns ? `桁数を画面に合わせます(${this.screen.columns ?? "-"}桁)` : "桁数をゲームの指定どおりにします") + "。次に表示される行から変わります";
+		});
 		on($("#totitle"), "click", () => { if (confirm("タイトル画面に戻りますか？\n(セーブしていない進行は失われます)")) { this.toTitle(); } });
 		on($("#restart"), "click", () => { if (confirm("ゲームを最初から起動し直しますか？\n(セーブしていない進行は失われます)")) { this.start(); } });
 		on($("#quit"), "click", () => { if (confirm("ゲームを終了して一覧に戻りますか？\n(セーブしていない進行は失われます)")) { this.close(); } });
@@ -76,14 +84,14 @@ export class Game {
 	private clear(): void {
 		const log = $("#log");
 		log.replaceChildren();
-		for (const i of this.view.querySelectorAll(".island")) { i.remove(); }
+		(this.screen as Screen | undefined)?.dispose();
 		$("#debug").hidden = true;
 		this.request = null;
 		this.input.value = "";
 		this.status.textContent = "";
 		this.showKeys([]);
 		this.setSkip(false);
-		this.screen = new Screen(this.view, log, this.info.id);
+		this.screen = new Screen(this.view, log, this.info.id, this.info.fitColumns ?? false, (columns) => this.send({type: "columns", columns}));
 		this.buttons();
 	}
 	/** ファイルを読み込み直さずにタイトル画面へ戻る。エラーで止まった後でも使える */
@@ -105,7 +113,7 @@ export class Game {
 		(this.worker as Worker | undefined)?.terminate();
 		for (const a of Object.values(this.audio)) { a.pause(); }
 	}
-	private close(): void { this.stop(); this.abort.abort(); this.leave(); }
+	private close(): void { this.stop(); this.screen.dispose(); this.abort.abort(); this.leave(); }
 	private send(m: ToWorker): void { this.worker.postMessage(m); }
 
 	private receive(m: FromWorker): void {
@@ -117,6 +125,7 @@ export class Game {
 				this.loaded = m;
 				this.status.textContent = "";
 				this.screen.setup(m.settings, m.sprites);
+				this.send({type: "begin"});
 				if (m.warnings.length > 0) { this.debug(`読み込み時の警告 ${m.warnings.length}件\n` + m.warnings.slice(0, 300).join("\n")); }
 				break;
 			case "output": this.screen.apply(m.out, (o) => this.other(o)); break;
@@ -259,7 +268,10 @@ export class Game {
 		if (!typing && e.key === "Enter" && !(document.activeElement instanceof HTMLButtonElement)) { this.submit(this.input.value); }
 	}
 	private zoom(f: number): void { this.screen.setZoom(this.screen.zoom * f); this.screen.bottom(); }
-	private buttons(): void { $("#wrap").setAttribute("aria-pressed", String(this.screen.wrap)); }
+	private buttons(): void {
+		$("#wrap").setAttribute("aria-pressed", String(this.screen.wrap));
+		$("#columns").setAttribute("aria-pressed", String(this.info.fitColumns ?? false));
+	}
 	private setSkip(on: boolean): void {
 		this.skip = on;
 		$("#skip").setAttribute("aria-pressed", String(on));

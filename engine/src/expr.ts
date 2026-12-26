@@ -102,6 +102,8 @@ export class Binary implements Expr {
 			}
 		} else if (this.op === "*") {
 			const [s, n] = typeof l === "string" ? [l, r as bigint] : [r as string, l];
+			// 「桁数 - 文字数」だけ線を引く書き方で、画面を狭くしたせいで止まらないようにする
+			if (n < 0n && vm.narrowed) { return ""; }
 			if (n < 0n || n >= 10000n) { fail(`文字列に負または10000以上の値(${n})を乗算しようとしました`); }
 			return s.repeat(Number(n));
 		}
