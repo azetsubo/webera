@@ -11,7 +11,8 @@ function fixName(name: string): string {
 	return decodeText(Uint8Array.from(name, (c) => c.charCodeAt(0)));
 }
 
-export async function fromZip(file: File): Promise<Files> {
+/** savesがtrueなら、ゲームではなくセーブデータを取り出す */
+export async function fromZip(file: File, saves = false): Promise<Files> {
 	const data = new Uint8Array(await file.arrayBuffer());
 	if (data[0] !== 0x50 || data[1] !== 0x4B) {
 		throw new Error("ZIPファイルではありません。7zやrarの場合は、展開してからZIPに圧縮し直してください。");
@@ -24,7 +25,7 @@ export async function fromZip(file: File): Promise<Files> {
 			};
 			worker.onerror = (e) => ng(new Error(`ZIPを展開できません: ${e.message || "展開処理を開始できませんでした"}`));
 			worker.onmessageerror = () => ng(new Error("ZIPを展開できません: 展開結果を受け取れませんでした"));
-			worker.postMessage(data, [data.buffer]);
+			worker.postMessage({data, saves}, [data.buffer]);
 		});
 		return new Map(files.map(([k, v]) => [fixName(k), v]));
 	} finally {

@@ -79,7 +79,7 @@ export default function parseERB(lines: Line[], onError: (l: Line, message: stri
 		try {
 			const p = new ExprParser(head.text.slice(1));
 			const name = p.ident() ?? fail("関数名がありません");
-			result.push(new Fn(name.toUpperCase(), head, prop, body));
+			result.push(new Fn(name.toUpperCase(), head, prop, body, onError));
 		} catch (e) {
 			onError(head, (e as Error).message);
 		}

@@ -1,11 +1,11 @@
-import {Cell, type Character} from "./value";
+import {Cell, type Character, type Shaped} from "./value";
 import type VM from "./vm";
 import {fail} from "./error";
 import type {EraGenerator, Result} from "./statement";
 import {input} from "./statement/commands";
 
 type Vars = Record<string, unknown>;
-type SaveFile = {format: "webera"; kind: string; code: number; version: number; text: string; vars: Vars; charas?: Vars[]};
+export type SaveFile<V = unknown> = {format: "webera"; kind: string; code: number; version: number; text: string; vars: Record<string, V>; charas?: Record<string, V>[]};
 export type Check = {state: 0 | 1 | 2 | 3 | 4; text: string};
 
 const AUTO = 99;
@@ -21,8 +21,7 @@ const SAVED = ("DAY MONEY ITEM FLAG TFLAG UP PALAMLV EXPLV EJAC DOWN RESULT COUN
 function dump(cells: Iterable<Cell>): Vars {
 	const out: Vars = {};
 	for (const c of cells) {
-		const v = c.encode();
-		if (v !== null) { out[c.name] = v; }
+		out[c.name] = c.encode() ?? []; // 全部0でも書く。省くと、初期値が0でない変数がロード時に戻ってしまう
 	}
 	return out;
 }
@@ -50,7 +49,7 @@ function read(vm: VM, file: string, kind: string): SaveFile | Check {
 		const data = JSON.parse(raw) as SaveFile;
 		if (data.format !== "webera" || data.kind !== kind) { return {state: 4, text: "対応していない形式のデータです"}; }
 		const gb = vm.code.csv.gamebase;
-		if (data.code !== gb.code) { return {state: 2, text: "異なるゲームのセーブデータです"}; }
+		if (data.code !== 0 && data.code !== gb.code) { return {state: 2, text: "異なるゲームのセーブデータです"}; }
 		if (data.version !== gb.version && data.version < gb.allowVersion) { return {state: 3, text: "セーブデータのバージョンが異なります"}; }
 		return data;
 	} catch {
@@ -71,6 +70,7 @@ export function loadGame(vm: VM, no: number): void {
 	const d = read(vm, gameFile(no), "game");
 	if ("state" in d) { return fail(`セーブデータ${no}を読み込めません: ${d.text}`); }
 	vm.resetData();
+	for (const n of SAVED) { vm.globalMap.get(n)?.clear(); }
 	for (const [name, v] of Object.entries(d.vars)) {
 		const c = vm.globalMap.get(name);
 		if (c && !c.isChar) { c.decode(v); }
@@ -104,6 +104,23 @@ export function loadVar(vm: VM, name: string): boolean {
 	if ("state" in d) { return false; }
 	for (const [n, v] of Object.entries(d.vars)) { vm.globalMap.get(n)?.decode(v); }
 	return true;
+}
+/** セーブデータの全変数に型と大きさを付ける。ほかの形式へ書き出すために使う */
+export function describeSave(vm: VM, raw: string): SaveFile<Shaped> {
+	const save = JSON.parse(raw) as SaveFile;
+	const user = new Set(vm.headerDims.map((d) => d.name));
+	const shape = (c: Cell, v: unknown): Shaped => {
+		if (v !== null && typeof v === "object" && "dims" in v) { return v as Shaped; }
+		return {type: c.type, dims: c.dims, data: Array.isArray(v) ? v : [], ...(user.has(c.name) ? {user: true} : {})};
+	};
+	const vars: Record<string, Shaped> = {};
+	const names = new Set([...(save.kind === "game" ? SAVED : []), ...Object.keys(save.vars)]);
+	for (const n of names) {
+		const c = vm.globalMap.get(n);
+		if (c && !c.isChar) { vars[n] = shape(c, save.vars[n]); }
+	}
+	const defs = charaDefs(vm);
+	return {...save, vars, charas: save.charas?.map((x) => Object.fromEntries(defs.map((c) => [c.name, shape(c, x[c.name])])))};
 }
 export function checkFile(vm: VM, kind: "chara" | "var" | "global", name: string): Check {
 	const d = read(vm, kind === "global" ? GLOBAL : `dat/${kind}_${name}.dat`, kind);

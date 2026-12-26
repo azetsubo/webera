@@ -4,6 +4,9 @@ import type VM from "./vm";
 export type Leaf = bigint | string;
 export type VarType = "number" | "string";
 
+/** 型と大きさの付いた保存値。userは#DIMで宣言した変数 */
+export type Shaped = {type: VarType; dims: number[]; data: unknown[]; user?: boolean};
+
 /** すべての変数の実体。0～3次元、数値/文字列、キャラクタ変数を1クラスで扱う */
 export class Cell {
 	public data: BigInt64Array | string[] | null = null;
@@ -117,8 +120,29 @@ export class Cell {
 		return out;
 	}
 
+	/** Emueraのセーブから変換した値。大きさが違えば重なる部分だけ、型や次元が違えば読まない(本家と同じ) */
+	private decodeShaped({type, dims, data}: Shaped): void {
+		if (type !== this.type || dims.length !== this.dims.length) { return; }
+		if (dims.slice(1).every((d, i) => d === this.dims[i + 1])) { this.decode(data); return; }
+		for (let i = 0; i < data.length; ++i) {
+			let off = 0;
+			let rest = i;
+			let scale = 1;
+			let inside = true;
+			for (let d = dims.length - 1; d >= 0; --d) {
+				const x = rest % dims[d];
+				rest = Math.floor(rest / dims[d]);
+				if (x >= this.dims[d]) { inside = false; break; }
+				off += x * scale;
+				scale *= this.dims[d];
+			}
+			if (inside) { this.put(off, type === "number" ? BigInt(data[i] as number | string) : String(data[i])); }
+		}
+	}
+
 	public decode(value: unknown): void {
 		this.data = null;
+		if (value !== null && typeof value === "object" && "dims" in value) { this.decodeShaped(value as Shaped); return; }
 		if (!Array.isArray(value)) { return; }
 		for (let i = 0; i < Math.min(value.length, this.size); ++i) {
 			this.put(i, this.type === "number" ? BigInt(value[i]) : String(value[i]));

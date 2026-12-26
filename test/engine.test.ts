@@ -585,3 +585,32 @@ PRINTL
 A += 1
 PRINTVL A`, ["::::::::", ":::;:::", "= 見出し =", " += x", ":3:", "== 3 ==", "", "4"]);
 });
+
+test("定義を取りこぼさない(#の行の誤り、]の後の文字、#フォルダ)", () => {
+	const files = {
+		"ERB/A.ERB": "@F1\n#FUNCTION\n#DIM X 5\nRETURNF 1\n[SKIPSTART]\n@F1\n[SKIPEND] ここまで\n@F2\n#FUNCTION\n[IF NONE] メモ\nRETURNF 9\n[ELSE] メモ\nRETURNF 2\n[ENDIF] メモ\n",
+		"ERB/#先/B.ERB": "@F3\n#FUNCTION\nRETURNF 3\n@F4\n#FUNCTION\nRETURNF 4\n",
+		"ERB/C.ERB": "@F4\n#FUNCTION\nRETURNF 0\n",
+	};
+	const r = title("PRINTFORML {F1()}{F2()}{F3()}{F4()}", "", files);
+	assert.equal(r.error, undefined);
+	assert.deepEqual(r.text, ["1234"]);
+	assert.equal(r.warnings.length, 1);
+});
+
+test("サブフォルダは、指定がない時と必要な時に読む", () => {
+	const sub = {"ERB/SUB/B.ERB": "@F1(ARG)\n#FUNCTION\nRETURNF N\n", "ERB/SUB/H.ERH": "#DIM CONST N = 7\n"};
+	const NO = {"EMUERA.CONFIG": "サブディレクトリを検索する:NO"};
+	// 指定なし
+	const r = title("PRINTVL F1(0)", "", sub);
+	assert.deepEqual(r.text, ["7"]);
+	assert.match(r.warnings[0], /指定がないため、サブフォルダのERB 1ファイルも/);
+	assert.deepEqual(title("PRINTVL F1(0)", "", {...sub, "CSV/DEFAULT.CONFIG": "サブディレクトリを検索する:YES"}).warnings, []);
+	// NOでも、直下のファイルが使っている
+	for (const code of ["IF F1(0) < 9\nPRINTL 7\nENDIF", "CALLF F1\nPRINTL 7"]) { assert.deepEqual(title(code, "", {...sub, ...NO}).text, ["7"]); }
+	// NOで、使っていることが読み取れない
+	const no = title("; F1(0)\nTRYCALL F1\nPRINTL 続き\nCALLFORM F{1}", "", {...sub, ...NO});
+	assert.deepEqual(no.text, ["続き"]);
+	assert.match(no.error!.message, /関数@F1が見つかりません\(ERB\/SUB\/B\.ERBにありますが、設定「サブディレクトリを検索する」/);
+	assert.match(title("PRINTVL F5()", "@F5(ARGS = '')\n#FUNCTION\nRETURNF 1").error!.message, /T\.ERB:4の定義を読めませんでした/);
+});

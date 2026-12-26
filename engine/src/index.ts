@@ -1,4 +1,4 @@
-import {defaultConfig, readConfig} from "./config";
+import {type Config, defaultConfig, readConfig} from "./config";
 import parseCSV, {rows} from "./csv";
 import EraJSError, {type Line} from "./error";
 import type Fn from "./fn";
@@ -15,6 +15,8 @@ export type {External} from "./vm";
 export {byteLen} from "./strutil";
 export type {VM};
 export {default as check} from "./check";
+export {describeSave, type SaveFile} from "./save";
+export type {Shaped} from "./value";
 
 const upper = (files: Map<string, string>) => [...files].map(([k, v]) => [k.replace(/\\/g, "/").toUpperCase(), v] as const)
 	.sort(([a], [b]) => compare(a, b));
@@ -29,6 +31,37 @@ function compare(a: string, b: string): number {
 	}
 }
 
+/** ERB直下にある、名前に#を含むフォルダのファイル */
+const SHARP = /^ERB\/[^/]*#[^/]*\/[^/]*$/;
+const functionNames = (text: string) => [...text.matchAll(/^[ \t　]*@[ \t　]*([^\s　(,;]+)/gm)].map((m) => m[1].toUpperCase());
+
+/**
+ * 「サブディレクトリを検索する」がYESでなくても、サブフォルダを読むべきならその理由を返す。
+ * 本家は指定がなければNOだが、配布物に設定ファイルが欠けていても、ブラウザ版には設定画面がないので補う。
+ */
+function needSubdirectory(all: Array<readonly [string, string]>, config: Config): string | null {
+	const erb = all.filter(([p]) => p.startsWith("ERB/") && p.endsWith(".ERB"));
+	const isTop = (p: string) => !p.slice(4).includes("/") || SHARP.test(p);
+	const sub = erb.filter(([p]) => !isTop(p));
+	if (config.searchSubdirectory || sub.length === 0) { return null; }
+	const done = `ため、サブフォルダのERB ${sub.length}ファイルも読み込みました`;
+	if (!config.raw.get("サブディレクトリを検索する") && !config.raw.get("SEARCH SUBFOLDERS")) {
+		return `設定「サブディレクトリを検索する」の指定がない${done}`;
+	}
+	// NOと指定されていても、直下のファイルがサブフォルダにしかない関数を使っていれば、読まないと動かない
+	const only = new Set(sub.flatMap(([, t]) => functionNames(t)));
+	const top = erb.filter(([p]) => isTop(p));
+	for (const [, t] of top) { for (const n of functionNames(t)) { only.delete(n); } }
+	for (const [p, t] of top) {
+		const code = t.replace(/^[ \t　]*;.*$/gm, "");
+		for (const m of code.matchAll(/\b(?:CALLF?|JUMP)[ \t　]+([^\s　(,;]+)|([^\s　+\-*/%=!<>|&^~?#(){}\[\].,:$\\'"@;]+)\(/gi)) {
+			const name = (m[1] ?? m[2]).toUpperCase();
+			if (only.has(name)) { return `設定「サブディレクトリを検索する」はNOですが、${p}がサブフォルダの関数${name}を使っている${done}`; }
+		}
+	}
+	return null;
+}
+
 /**
  * ゲームのテキストファイル一式からVMを作る。
  * @param files ゲームフォルダからの相対パス -> 内容
@@ -38,8 +71,8 @@ export function compile(files: Map<string, string>, onProgress?: (done: number, 
 	const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 	const warnings: string[] = [];
 	const config = defaultConfig();
-	for (const name of ["_DEFAULT.CONFIG", "EMUERA.CONFIG", "_FIXED.CONFIG"]) {
-		const f = all.find(([p]) => base(p) === name);
+	for (const names of [["_DEFAULT.CONFIG", "DEFAULT.CONFIG"], ["EMUERA.CONFIG"], ["_FIXED.CONFIG", "FIXED.CONFIG"]]) {
+		const f = names.map((n) => all.find(([p]) => base(p) === n)).find((x) => x);
 		if (f) { readConfig(config, f[1], ":"); }
 	}
 	const replace = all.find(([p]) => base(p) === "_REPLACE.CSV");
@@ -49,6 +82,8 @@ export function compile(files: Map<string, string>, onProgress?: (done: number, 
 	if (renameFile && config.useRename) { for (const [to, from] of rows(renameFile[1])) { if (from) { rename.set(from, to); } } }
 	parserOption.ignoreTriple = config.ignoreTriple;
 
+	const notice = needSubdirectory(all, config);
+	if (notice) { config.searchSubdirectory = true; warnings.push(notice); }
 	// 「サブディレクトリを検索する」がNOなら、ERBとCSVの直下だけを読む
 	const inside = (p: string, dir: string) => p.startsWith(dir) && (config.searchSubdirectory || !p.slice(dir.length).includes("/"));
 	const csv = parseCSV(new Map(all.filter(([p]) => (inside(p, "CSV/") && /\.(CSV|ALS|ERD)$/.test(p) && !base(p).startsWith("_")) ||
@@ -76,11 +111,30 @@ export function compile(files: Map<string, string>, onProgress?: (done: number, 
 	}
 
 	const fnList: Fn[] = [];
-	const erb = all.filter(([p]) => inside(p, "ERB/") && p.endsWith(".ERB"));
+	// 名前に#を含むフォルダは先に読む。ERB直下のものは「サブディレクトリを検索する」がNOでも読む
+	const early = (p: string) => p.slice(0, p.lastIndexOf("/")).includes("#");
+	const inERB = all.filter(([p]) => p.startsWith("ERB/") && p.endsWith(".ERB"));
+	const loaded = inERB.filter(([p]) => inside(p, "ERB/") || SHARP.test(p));
+	const erb = [...loaded.filter(([p]) => early(p)), ...loaded.filter(([p]) => !early(p))];
+	/** 定義はあるのに使えない関数と、その理由 */
+	const unusable = new Map<string, string>();
+	if (loaded.length < inERB.length) {
+		for (const [path, text] of inERB.filter((f) => !loaded.includes(f))) {
+			for (const name of functionNames(text)) {
+				unusable.set(name, `${path}にありますが、設定「サブディレクトリを検索する」がYESでないため読み込まれていません`);
+			}
+		}
+		warnings.push(`「サブディレクトリを検索する」がYESでないため、サブフォルダのERB ${inERB.length - loaded.length}ファイルを読み込みませんでした`);
+	}
+	const warnERB = (l: Line, m: string) => {
+		warn(l, m);
+		const name = /^@([^\s　(,;]+)/.exec(l.text)?.[1].toUpperCase();
+		if (name) { unusable.set(name, `${l.file}:${l.line + 1}の定義を読めませんでした。${m}`); }
+	};
 	if (erb.length === 0) { throw new EraJSError("ERBファイルが見つかりません", undefined, []); }
 	for (const [i, [path, text]] of erb.entries()) {
-		for (const fn of parseERB(preprocess(path, text, defined, rename), warn)) { fnList.push(fn); }
+		for (const fn of parseERB(preprocess(path, text, defined, rename), warnERB)) { fnList.push(fn); }
 		if (i % 50 === 0) { onProgress?.(i, erb.length); }
 	}
-	return {vm: new VM({csv, config, fnList, headerDims}), warnings};
+	return {vm: new VM({csv, config, fnList, headerDims, unusable}), warnings};
 }

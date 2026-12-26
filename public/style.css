@@ -40,7 +40,9 @@ body[data-page="library"] #game, body[data-page="game"] #library { display: none
 .button.on:active, .button.on:active * { color: var(--focus) !important; }
 @media (pointer: coarse) { .button.on { text-decoration: underline; text-decoration-color: #ffffff55; text-underline-offset: .15em; } }
 .island { position: sticky; top: 0; height: 0; z-index: 1; pointer-events: none; white-space: pre; }
-.error { color: #ff9d8f; border-top: 1px solid #ff9d8f; padding: 8px 0; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 monospace; }
+.error { color: #ff9d8f; border-top: 1px solid #ff9d8f; padding: 8px 0; margin: 8px 0; font: 14px/1.5 monospace; }
+.error pre { margin: 0 0 8px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.error button { min-height: 44px; }
 #status { flex: none; min-height: 1.7em; padding: 0 8px; font-size: .8rem; color: #9aa2ad; }
 /* 選択肢の番号ボタン。多い時は3段ほどで止めて中をスクロールする */
 #keys { display: none; }

@@ -33,7 +33,7 @@ export default function check(vm: VM): Problem[] {
 			}
 			if (o instanceof Call) {
 				if (!vm.fnMap.has(o.name)) {
-					if (!(o.name in methods) || UNSUPPORTED.includes(o.name)) { add(line, `関数${o.name}は未対応、または未定義です`); }
+					if (!(o.name in methods) || UNSUPPORTED.includes(o.name)) { add(line, `関数${o.name}は未対応、または未定義です${vm.why(o.name)}`); }
 					else if (STUBBED.includes(o.name)) { add(line, `関数${o.name}はブラウザ版では働きません`, "limited"); }
 				}
 				walk(o.arg, line);

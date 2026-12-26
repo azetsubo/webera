@@ -1,6 +1,9 @@
+import {convertSave} from "./emuerasave";
 import {Game} from "./game";
 import {fromFolder, fromZip, install} from "./importer";
 import {deleteGame, type Files, type GameInfo, listGames, loadSaves, putSave, updateGame} from "./storage";
+import {decodeText} from "./text";
+import type {FromWorker, ToWorker} from "./worker";
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const message = (t: string, error = false) => { $("#message").textContent = t; $("#message").classList.toggle("bad", error); };
@@ -24,7 +27,7 @@ async function render(): Promise<void> {
 		const tools = document.createElement("div");
 		tools.className = "tools";
 		tools.append(
-			button("セーブを書き出す", () => void exportSaves(g)), button("セーブを読み込む", () => importSaves(g)),
+			button("セーブをエクスポート", () => void exportSaves(g)), button("セーブをインポート", () => importSaves(g)),
 			button("削除", () => void remove(g), "danger"),
 		);
 		li.append(play, info, tools);
@@ -74,27 +77,75 @@ async function remove(g: GameInfo): Promise<void> {
 async function exportSaves(g: GameInfo): Promise<void> {
 	const saves = await loadSaves(g.id);
 	if (saves.size === 0) { message("セーブデータはまだありません"); return; }
+	const name = g.title.replace(/[\\/:*?"<>|]/g, "_");
+	message("セーブデータを変換しています…");
+	try {
+		const {zip, count} = await convertAll(g.id);
+		download(new Blob([zip], {type: "application/zip"}), `${name}_sav.zip`);
+		message(`セーブデータ${count}件を、Emueraでも使える.savのZIPにしました`);
+	} catch (e) {
+		// ゲームを解析できない時も、セーブだけは取り出せるようにする
+		download(new Blob([JSON.stringify({format: "webera-saves", title: g.title, files: Object.fromEntries(saves)})], {type: "application/json"}), `${name}_save.json`);
+		message(`.savに変換できなかったため、webera専用の形式で保存しました: ${(e as Error).message}`, true);
+	}
+}
+function convertAll(id: string): Promise<{zip: Uint8Array<ArrayBuffer>; count: number}> {
+	const worker = new Worker("worker.js", {type: "module"});
+	return new Promise<{zip: Uint8Array<ArrayBuffer>; count: number}>((ok, ng) => {
+		worker.onmessage = (e: MessageEvent<FromWorker>) => {
+			if (e.data.type === "exported") { ok(e.data); }
+			if (e.data.type === "error") { ng(new Error(e.data.message)); }
+		};
+		worker.onerror = (e) => ng(new Error(e.message || "変換処理を開始できませんでした"));
+		worker.postMessage({type: "export", id} satisfies ToWorker);
+	}).finally(() => worker.terminate());
+}
+function download(data: Blob, name: string): void {
 	const a = document.createElement("a");
-	a.href = URL.createObjectURL(new Blob([JSON.stringify({format: "webera-saves", title: g.title, files: Object.fromEntries(saves)})], {type: "application/json"}));
-	a.download = `${g.title.replace(/[\\/:*?"<>|]/g, "_")}_save.json`;
+	a.href = URL.createObjectURL(data);
+	a.download = name;
 	a.click();
 	setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-	message(`セーブデータ${saves.size}件を書き出しました`);
 }
 function importSaves(g: GameInfo): void {
 	const input = $<HTMLInputElement>("#savefile");
 	input.onchange = async () => {
-		const file = input.files?.[0];
+		const files = [...input.files ?? []];
 		input.value = "";
-		if (!file) { return; }
+		if (files.length === 0) { return; }
 		try {
-			const data = JSON.parse(await file.text()) as {format?: string; title?: string; files?: Record<string, string>};
-			if (data.format !== "webera-saves" || !data.files) { throw new Error(); }
-			const n = Object.keys(data.files).length;
-			if (!confirm(`「${data.title}」のセーブデータ${n}件を「${g.title}」に読み込みます。\n同じ番号のセーブは上書きされます。よろしいですか？`)) { return; }
-			for (const [k, v] of Object.entries(data.files)) { await putSave(g.id, k, String(v)); }
-			message(`セーブデータ${n}件を読み込みました`);
-		} catch { message("weberaが書き出したセーブファイルではありません", true); }
+			const saves = new Map<string, string>();
+			const names: string[] = [];
+			let lost = false;
+			const list: {name: string; bytes: Uint8Array<ArrayBuffer>}[] = [];
+			for (const f of files) {
+				const bytes = new Uint8Array(await f.arrayBuffer());
+				if (bytes[0] !== 0x50 || bytes[1] !== 0x4B) { list.push({name: f.name, bytes}); continue; }
+				const inner = await fromZip(f, true);
+				if (inner.size === 0) { throw new Error(`${f.name}: セーブデータが入っていません`); }
+				for (const [name, data] of inner) { list.push({name, bytes: data}); }
+			}
+			for (const f of list) {
+				const bytes = f.bytes;
+				if (bytes[0] === 0x7B) { // {
+					const data = JSON.parse(decodeText(bytes)) as {format?: string; title?: string; files?: Record<string, string>};
+					if (data.format !== "webera-saves" || !data.files) { throw new Error(`${f.name}: weberaが書き出したセーブファイルではありません`); }
+					for (const [k, v] of Object.entries(data.files)) { saves.set(k, String(v)); names.push(`${data.title} ${k}`); }
+					continue;
+				}
+				const c = await convertSave(f.name, bytes).catch((e: unknown) => { throw new Error(`${f.name}: ${(e as Error).message}`); });
+				if (saves.has(c.file)) { throw new Error(`${c.file}が2つ選ばれています`); }
+				saves.set(c.file, c.data);
+				names.push(`${c.file} ${c.text}`.trim());
+				lost ||= c.lost;
+			}
+			const old = await loadSaves(g.id);
+			const over = [...saves.keys()].filter((k) => old.has(k));
+			const shown = names.slice(0, 10).join("\n") + (names.length > 10 ? `\nほか${names.length - 10}件` : "");
+			if (!confirm(`次のセーブデータ${saves.size}件を「${g.title}」に読み込みます。\n\n${shown}\n\n${over.length > 0 ? `既にある${over.join("、")}は上書きされ、元に戻せません。\n` : ""}よろしいですか？`)) { return; }
+			for (const [k, v] of saves) { await putSave(g.id, k, v); }
+			message(`セーブデータ${saves.size}件を読み込みました` + (lost ? "(MAP・XML・DataTableの保存データは取り込めません)" : ""));
+		} catch (e) { message((e as Error).message, true); }
 	};
 	input.click();
 }

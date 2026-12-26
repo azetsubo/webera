@@ -5,6 +5,13 @@ import type {FromWorker, ToWorker} from "./worker";
 
 const $ = <T extends HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!;
 
+/** 要素の文字をコピーする。HTTPSでない時はclipboardが使えないので、選択してコピーする */
+async function copyText(el: HTMLElement): Promise<boolean> {
+	try { await navigator.clipboard.writeText(el.textContent!); return true; } catch { /* 下の方法を試す */ }
+	getSelection()?.selectAllChildren(el);
+	return document.execCommand("copy");
+}
+
 /** 1つのゲームを実行する画面 */
 export class Game {
 	private worker!: Worker;
@@ -26,7 +33,13 @@ export class Game {
 			target.addEventListener(type, f as EventListener, {signal: this.abort.signal});
 		on($("#form"), "submit", (e: Event) => { e.preventDefault(); this.submit(this.input.value); });
 		on(this.view, "click", (e: MouseEvent) => this.click(e, 1));
-		on(this.view, "contextmenu", (e: MouseEvent) => { e.preventDefault(); this.setSkip(true); this.click(e, 2); });
+		on(this.view, "contextmenu", (e: MouseEvent) => {
+			// エラー文や選択中の文字では、コピーできるように通常のメニューを出す
+			if ((e.target as Element).closest(".error") || String(getSelection()) !== "") { return; }
+			e.preventDefault();
+			this.setSkip(true);
+			this.click(e, 2);
+		});
 		on(this.keys, "click", (e: MouseEvent) => {
 			const b = (e.target as Element).closest("button");
 			if (b && this.request?.type === "input") { this.input.value = ""; this.reply({text: b.textContent!, clicked: 1}); }
@@ -91,10 +104,16 @@ export class Game {
 		this.screen.bottom();
 	}
 	private fail(message: string): void {
+		const box = document.createElement("div");
+		box.className = "error";
 		const pre = document.createElement("pre");
-		pre.className = "error";
 		pre.textContent = "エラーで停止しました\n" + message;
-		$("#log").append(pre);
+		const copy = document.createElement("button");
+		copy.type = "button";
+		copy.textContent = "エラーをコピー";
+		copy.addEventListener("click", () => void copyText(pre).then((ok) => { copy.textContent = ok ? "コピーしました" : "コピーできません。文字を選択してください"; }));
+		box.append(pre, copy);
+		$("#log").append(box);
 		this.finish("エラーで停止しました");
 	}
 	private debug(text: string): void {

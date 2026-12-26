@@ -408,7 +408,7 @@ class CallStatement extends Statement {
 		const t = parseTarget(this.arg, this.isForm);
 		if (typeof t.name === "string" && !this.isTry) {
 			const ok = this.kind === "GOTO" ? vm.context().fn.thunk.labelMap.has(t.name) : vm.fnMap.has(t.name) || (this.kind === "CALLF" && t.name in methods);
-			if (!ok) { fail(this.kind === "GOTO" ? `ラベル$${t.name}が見つかりません` : `関数@${t.name}が見つかりません`); }
+			if (!ok) { fail(this.kind === "GOTO" ? `ラベル$${t.name}が見つかりません` : `関数@${t.name}が見つかりません${vm.why(t.name)}`); }
 		}
 		return t;
 	}
@@ -435,7 +435,7 @@ function* invoke(vm: VM, kind: string, name: string, arg: Target["arg"], isTry: 
 	if (fn === undefined) {
 		if (isTry) { return false; }
 		if (kind === "CALLF" && methods[name]) { vm.callMethod(name, arg); return null; }
-		return fail(vm.eventMap.has(name) ? `イベント関数@${name}はCALLできません` : `関数@${name}が見つかりません`);
+		return fail(vm.eventMap.has(name) ? `イベント関数@${name}はCALLできません` : `関数@${name}が見つかりません${vm.why(name)}`);
 	}
 	const values = fn.evalArgs(vm, arg);
 	if (kind === "CALLF") { fn.call(vm, values); return null; }

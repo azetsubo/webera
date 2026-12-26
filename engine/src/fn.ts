@@ -20,8 +20,11 @@ export default class Fn {
 	private body?: Thunk;
 	private prepared = false;
 
-	public constructor(public name: string, public head: Line, propLines: Line[], private lines: Line[]) {
-		for (const l of propLines) { this.parseProperty(l); }
+	public constructor(public name: string, public head: Line, propLines: Line[], private lines: Line[], onError?: (l: Line, message: string) => void) {
+		for (const l of propLines) {
+			// #の行が読めなくても、本家と同じく関数そのものは残す
+			try { this.parseProperty(l); } catch (e) { if (onError) { onError(l, (e as Error).message); } else { throw e; } }
+		}
 		this.parseArgs();
 	}
 

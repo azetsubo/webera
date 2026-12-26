@@ -25,7 +25,7 @@ export type External = {
 	gameText?(path: string): string | undefined;
 };
 type Context = {fn: Fn; dynamic: Map<string, Cell>};
-export type Code = {csv: Csv; config: Config; fnList: Fn[]; headerDims: Dim[]};
+export type Code = {csv: Csv; config: Config; fnList: Fn[]; headerDims: Dim[]; unusable: Map<string, string>};
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 const INT_1D = ("DAY MONEY ITEM TFLAG UP PALAMLV EXPLV EJAC DOWN RESULT COUNT TARGET ASSI MASTER NOITEM LOSEBASE SELECTCOM " +
@@ -391,8 +391,10 @@ export default class VM {
 		const fn = this.fnMap.get(name);
 		if (fn !== undefined) { return fn.call(this, fn.evalArgs(this, exprs)); }
 		const m = methods[name];
-		return m ? m(this, exprs.length === 0 ? new ArgsClass(this, [], name) : new ArgsClass(this, exprs, name)) : fail(`関数${name}は定義されていません`);
+		return m ? m(this, exprs.length === 0 ? new ArgsClass(this, [], name) : new ArgsClass(this, exprs, name)) : fail(`関数${name}は定義されていません${this.why(name)}`);
 	}
+	/** 見つからない関数について、分かっている理由を添える */
+	public why(name: string): string { const w = this.code.unusable.get(name); return w ? `(${w})` : ""; }
 
 	/** 関数を呼び、戻り値をRESULTへ入れる。画面遷移などはそのまま返す */
 	public *callFn(fn: Fn, args: Arg[] = []): EraGenerator {
@@ -411,7 +413,7 @@ export default class VM {
 	/** 名前で呼ぶ。optionalで関数が無ければfalse */
 	public *call(name: string, optional = false): EraGenerator<Result | null | false> {
 		const fn = this.fnMap.get(name);
-		if (!fn) { return optional ? false : fail(`関数@${name}が見つかりません`); }
+		if (!fn) { return optional ? false : fail(`関数@${name}が見つかりません${this.why(name)}`); }
 		return yield* this.callFn(fn);
 	}
 	public *callEvent(name: string): EraGenerator {

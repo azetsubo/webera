@@ -1,4 +1,6 @@
-import {compile, EraJSError, type Output, type Reply, type Request} from "../engine/src/index";
+import {zipSync} from "fflate";
+import {compile, describeSave, EraJSError, type Output, type Reply, type Request} from "../engine/src/index";
+import {writeSave} from "./emuerasave";
 import {parseSprites, type Sprite} from "./sprites";
 import {assetNames, type Files, loadAsset, loadCode, loadSaves, putSave} from "./storage";
 import {decodeText} from "./text";
@@ -11,8 +13,9 @@ export type FromWorker =
 	| {type: "request"; request: Request}
 	| {type: "end"; restart: boolean}
 	| {type: "savefailed"; message: string}
+	| {type: "exported"; zip: Uint8Array<ArrayBuffer>; count: number}
 	| {type: "error"; message: string};
-export type ToWorker = {type: "start"; id: string} | {type: "reply"; reply: Reply};
+export type ToWorker = {type: "start"; id: string} | {type: "export"; id: string} | {type: "reply"; reply: Reply};
 
 const post = (m: FromWorker) => self.postMessage(m);
 let gen: Generator<Request, {restart: boolean}, Reply> | undefined;
@@ -46,6 +49,24 @@ async function measure(id: string, sprites: Map<string, Sprite>, assets: Set<str
 	}));
 }
 
+function scripts(code: Files): Map<string, string> {
+	const text = new Map<string, string>();
+	for (const [k, v] of code) { if (/^(ERB|CSV)\/|^[^/]+\.CONFIG$/.test(k)) { text.set(k, decodeText(v)); } }
+	return text;
+}
+
+/** セーブデータを本家の.savにして、ゲームのフォルダに重ねられる形のZIPにまとめる */
+async function exportSaves(id: string): Promise<void> {
+	const code = await loadCode(id);
+	if (!code) { throw new Error("ゲームのデータが見つかりません"); }
+	const {vm} = compile(scripts(code));
+	vm.init(); // 変数の型と大きさを知るため
+	const out: Record<string, Uint8Array> = {};
+	for (const [name, raw] of await loadSaves(id)) { out[name.includes("/") ? name : "sav/" + name] = writeSave(describeSave(vm, raw)); }
+	const zip = zipSync(out) as Uint8Array<ArrayBuffer>;
+	post({type: "exported", zip, count: Object.keys(out).length});
+}
+
 async function start(id: string): Promise<void> {
 	post({type: "progress", text: "ファイルを読み込んでいます…"});
 	const code: Files | undefined = await loadCode(id);
@@ -54,9 +75,7 @@ async function start(id: string): Promise<void> {
 	const assets = new Set(await assetNames(id));
 	const sprites = parseSprites(code);
 	await measure(id, sprites, assets);
-	const text = new Map<string, string>();
-	for (const [k, v] of code) { if (/^(ERB|CSV)\/|^[^/]+\.CONFIG$/.test(k)) { text.set(k, decodeText(v)); } }
-	const {vm, warnings} = compile(text, (done, total) => post({type: "progress", text: `スクリプトを解析しています… ${done}/${total}`}));
+	const {vm, warnings} = compile(scripts(code), (done, total) => post({type: "progress", text: `スクリプトを解析しています… ${done}/${total}`}));
 	const c = vm.config;
 	post({
 		type: "ready", sprites, warnings,
@@ -84,5 +103,5 @@ async function start(id: string): Promise<void> {
 self.onmessage = (e: MessageEvent<ToWorker>) => {
 	const m = e.data;
 	if (m.type === "reply") { step(m.reply); return; }
-	start(m.id).catch((err: unknown) => post({type: "error", message: err instanceof EraJSError ? err.describe() : String((err as Error).message ?? err)}));
+	(m.type === "export" ? exportSaves(m.id) : start(m.id)).catch((err: unknown) => post({type: "error", message: err instanceof EraJSError ? err.describe() : String((err as Error).message ?? err)}));
 };

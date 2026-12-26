@@ -41,7 +41,8 @@ export function preprocess(file: string, raw: string, macros: Set<string>, renam
 			continue;
 		}
 
-		const directive = /^\[([A-Za-z_]+)(?:[\s　]+([^\]]+?))?[\s　]*\][\s　]*(?:;.*)?$/.exec(text);
+		// 行頭が[ならすべてプリプロセッサ行。]より後ろは無視し、知らない名前の行は読み飛ばす
+		const directive = /^\[(?!\[)[\s　]*([^\s　\[\]]*)[\s　]*([^\s　\]]*)/.exec(text);
 		if (directive != null) {
 			const name = directive[1].toUpperCase();
 			const arg = directive[2] ?? "";
@@ -64,6 +65,7 @@ export function preprocess(file: string, raw: string, macros: Set<string>, renam
 					}
 					continue;
 				case "ENDIF": cond.pop(); continue;
+				default: continue;
 			}
 		}
 		if (skip || (cond.length > 0 && !cond[cond.length - 1].active)) { continue; }
