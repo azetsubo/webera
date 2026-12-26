@@ -19,6 +19,10 @@ export class Game {
 	private request: Request | null = null;
 	private timer = 0;
 	private skip = false;
+	/** 読み込みが終わると入る。タイトルに戻る時に使い回す */
+	private loaded?: Extract<FromWorker, {type: "ready"}>;
+	/** タイトルに戻る指示を出し、エンジンの返事を待っている間のタイマー */
+	private returning = 0;
 	private audio = {bgm: new Audio(), se: new Audio()};
 	private history: string[] = [];
 	private at = 0;
@@ -48,6 +52,7 @@ export class Game {
 		on($("#larger"), "click", () => this.zoom(1.15));
 		on($("#smaller"), "click", () => this.zoom(1 / 1.15));
 		on($("#wrap"), "click", () => { this.screen.setWrap(!this.screen.wrap); this.buttons(); this.screen.bottom(); });
+		on($("#totitle"), "click", () => { if (confirm("タイトル画面に戻りますか？\n(セーブしていない進行は失われます)")) { this.toTitle(); } });
 		on($("#restart"), "click", () => { if (confirm("ゲームを最初から起動し直しますか？\n(セーブしていない進行は失われます)")) { this.start(); } });
 		on($("#quit"), "click", () => { if (confirm("ゲームを終了して一覧に戻りますか？\n(セーブしていない進行は失われます)")) { this.close(); } });
 		on($("#debugclose"), "click", () => { $("#debug").hidden = true; });
@@ -58,24 +63,45 @@ export class Game {
 
 	private start(): void {
 		this.stop();
-		const log = $("#log");
-		log.replaceChildren();
-		for (const i of this.view.querySelectorAll(".island")) { i.remove(); }
+		this.loaded = undefined;
 		$("#debugtext").textContent = "";
 		$("#showdebug").hidden = true;
-		$("#debug").hidden = true;
-		this.request = null;
-		this.showKeys([]);
-		this.setSkip(false);
-		this.screen = new Screen(this.view, log, this.info.id);
-		this.buttons();
+		this.clear();
 		this.worker = new Worker("worker.js", {type: "module"});
 		this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
 		this.worker.onerror = (e) => this.fail(e.message || "エンジンを起動できませんでした");
 		this.send({type: "start", id: this.info.id});
 	}
+	/** 画面と入力待ちを最初の状態に戻す */
+	private clear(): void {
+		const log = $("#log");
+		log.replaceChildren();
+		for (const i of this.view.querySelectorAll(".island")) { i.remove(); }
+		$("#debug").hidden = true;
+		this.request = null;
+		this.input.value = "";
+		this.status.textContent = "";
+		this.showKeys([]);
+		this.setSkip(false);
+		this.screen = new Screen(this.view, log, this.info.id);
+		this.buttons();
+	}
+	/** ファイルを読み込み直さずにタイトル画面へ戻る。エラーで止まった後でも使える */
+	private toTitle(): void {
+		if (!this.loaded) { this.start(); return; }
+		clearInterval(this.timer);
+		clearTimeout(this.returning);
+		for (const a of Object.values(this.audio)) { a.pause(); }
+		this.clear();
+		this.screen.setup(this.loaded.settings, this.loaded.sprites);
+		// スクリプトが無限ループしているなどで返事がなければ、起動からやり直す
+		this.returning = window.setTimeout(() => this.start(), 5000);
+		this.send({type: "title"});
+	}
 	private stop(): void {
 		clearInterval(this.timer);
+		clearTimeout(this.returning);
+		this.returning = 0;
 		(this.worker as Worker | undefined)?.terminate();
 		for (const a of Object.values(this.audio)) { a.pause(); }
 	}
@@ -83,9 +109,12 @@ export class Game {
 	private send(m: ToWorker): void { this.worker.postMessage(m); }
 
 	private receive(m: FromWorker): void {
+		if (m.type === "title") { clearTimeout(this.returning); this.returning = 0; return; }
+		if (this.returning !== 0 && m.type !== "savefailed") { return; } // 戻る前の画面の分
 		switch (m.type) {
 			case "progress": this.status.textContent = m.text; break;
 			case "ready":
+				this.loaded = m;
 				this.status.textContent = "";
 				this.screen.setup(m.settings, m.sprites);
 				if (m.warnings.length > 0) { this.debug(`読み込み時の警告 ${m.warnings.length}件\n` + m.warnings.slice(0, 300).join("\n")); }

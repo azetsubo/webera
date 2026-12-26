@@ -9,6 +9,7 @@ import {Cell, type Leaf} from "../value";
 import type VM from "../vm";
 import * as save from "../save";
 import Statement, {type EraGenerator, type Request, type Result} from ".";
+import {columnOptions} from "./datatable";
 import {Args, methods} from "./methods";
 
 type Factory = (line: Line, arg: string) => Statement;
@@ -88,6 +89,7 @@ export class Assign extends Statement {
 		}
 		const dest = p.variable();
 		this.used = [dest];
+		p.eat(","); // `VALUE ,= 値` のような左辺の余分なコンマは、本家では無視される
 		const op = p.assignOp();
 		if (op === null) { return fail(`解釈できない行です: ${this.raw.text}`); }
 		const type = dest.getCell(vm).type;
@@ -174,6 +176,7 @@ class If extends Statement {
 function single(text: string): Expr {
 	const p = new ExprParser(text);
 	const e = p.expr();
+	if (p.eat(",")) { return e; } // 余分な引数は、本家では警告だけで無視される
 	p.end();
 	return e;
 }
@@ -210,7 +213,7 @@ class SelectCase extends Statement {
 		const p = new ExprParser(text);
 		const out: CaseCond[] = [];
 		while (!p.eof()) {
-			const m = /^IS[\s　]*(<=|>=|==|!=|<|>|=)/i.exec(p.s.slice(p.i));
+			const m = /^IS[\s　]*(<<|>>|<=|>=|==|!=|&&|\|\||\^\^|!&|!\||[<>=+\-*/%&|^])/i.exec(p.s.slice(p.i));
 			if (m) {
 				p.i += m[0].length;
 				out.push({op: m[1] === "=" ? "==" : m[1], from: p.expr()});
@@ -620,6 +623,7 @@ args("HTML_TAGSPLIT", (vm, a) => {
 	parts.forEach((p, i) => a.has(2) ? a.arr(2).set(i, p) : vm.set("RESULTS", p, i));
 	if (a.has(1)) { a.v(1).assign(vm, BigInt(parts.length)); } else { vm.setResult(BigInt(parts.length)); }
 });
+args("DT_COLUMN_OPTIONS", columnOptions);
 args("PRINT_IMG", (vm, a) => vm.printer.piece({text: "", img: {src: a.str(0)}}));
 args("PRINT_RECT", (vm, a) => vm.printer.piece({text: "", shape: a.n >= 4 ?
 	{type: "rect", x: a.num(0), y: a.num(1), width: a.num(2), height: a.num(3)} :
@@ -995,7 +999,7 @@ args("SETBGMVOLUME", (vm, a) => vm.printer.push({type: "sound", action: "bgmvolu
 args("SETSOUNDVOLUME", (vm, a) => vm.printer.push({type: "sound", action: "sevolume", value: String(a.int(0))}));
 
 // 表示補助やデバッグなど、無視しても進行に影響しない命令
-raw("CLEARTEXTBOX DEBUGCLEAR OUTPUTLOG TOOLTIP_SETCOLOR TOOLTIP_SETDELAY TOOLTIP_SETDURATION TOOLTIP_SETFONT TOOLTIP_SETFONTSIZE TOOLTIP_CUSTOM TOOLTIP_FORMAT TOOLTIP_IMG CBGCLEAR CBGCLEARBUTTON CBGREMOVEBMAP CBGREMOVERANGE SETBGIMAGE REMOVEBGIMAGE CLEARBGIMAGE BREAKBUTTON SKIPLOG FORCEKANA DT_COLUMN_OPTIONS", () => undefined);
+raw("CLEARTEXTBOX DEBUGCLEAR OUTPUTLOG TOOLTIP_SETCOLOR TOOLTIP_SETDELAY TOOLTIP_SETDURATION TOOLTIP_SETFONT TOOLTIP_SETFONTSIZE TOOLTIP_CUSTOM TOOLTIP_FORMAT TOOLTIP_IMG CBGCLEAR CBGCLEARBUTTON CBGREMOVEBMAP CBGREMOVERANGE SETBGIMAGE REMOVEBGIMAGE CLEARBGIMAGE BREAKBUTTON SKIPLOG FORCEKANA", () => undefined);
 // Windows専用で対応しない命令
 raw("UPDATECHECK CALLSHARP REF REFBYNAME", (vm, _a, n) => { vm.warnOnce(`${n}はWindows版専用、または未対応の命令です(無視しました)`); vm.setResult(0n); });
 

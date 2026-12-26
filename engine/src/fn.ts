@@ -15,6 +15,8 @@ export default class Fn {
 	public prop: FnProperty = {dims: [], order: null, only: false, single: false, method: null};
 	/** LOCALなど、呼び出しをまたいで残る変数 */
 	public statics = new Map<string, Cell>();
+	/** 関数内の#DIM変数と、その初期値 */
+	private owned: Array<[Cell, Cell["data"]]> = [];
 	private refs = new Set<string>();
 	private dynamics: FnProperty["dims"] = [];
 	private body?: Thunk;
@@ -81,9 +83,19 @@ export default class Fn {
 		for (const d of this.prop.dims) {
 			if (d.flags.has("REF")) { this.refs.add(d.name); }
 			else if (d.flags.has("DYNAMIC")) { this.dynamics.push(d); }
-			else { this.statics.set(d.name, buildDim(vm, d)); }
+			else {
+				const cell = buildDim(vm, d);
+				this.statics.set(d.name, cell);
+				if (!cell.isConst) { this.owned.push([cell, cell.data?.slice() as Cell["data"] ?? null]); }
+			}
 		}
 		vm.popContext();
+	}
+
+	/** ロードやRESETDATAの時に、呼び出しをまたいで残る変数を初期値に戻す */
+	public resetStatics(): void {
+		for (const n of ["LOCAL", "LOCALS", "ARG", "ARGS"]) { this.statics.get(n)?.clear(); }
+		for (const [cell, initial] of this.owned) { cell.data = initial?.slice() as Cell["data"] ?? null; }
 	}
 
 	public isDynamic(name: string): boolean {

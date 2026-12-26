@@ -648,3 +648,129 @@ test("HTML_PRINTのタグは、本家と同じく字句解析で読む", () => {
 	assert.match(html("a < b").error!, /タグの書式が正しくありません: < b/);
 	assert.match(html("<img src='a'").error!, /タグの書式が正しくありません/);
 });
+
+const lines = (body: string, rest = "") => {
+	const r = title(body, rest);
+	assert.equal(r.error?.describe(), undefined);
+	return r.text;
+};
+
+test("CASE ISには二項演算子を何でも使える", () => {
+	assert.deepEqual(lines(`FOR LOCAL, 0, 4
+SELECTCASE LOCAL * 4
+CASE 0, 1
+PRINTL a
+CASE IS & 4
+PRINTL b
+CASE IS >= 8
+PRINTL c
+ENDSELECT
+NEXT`), ["a", "b", "c", "b"]);
+});
+
+test("余分なコンマや括弧付きの++を、本家と同じく受け付ける", () => {
+	assert.deepEqual(lines(`LOCAL = 1
+SIF LOCAL == 1,
+PRINTL a
+LOCALS ,= x,y
+PRINTSL LOCALS
+IF ++(LOCAL:1) % 2 == 1
+PRINTVL LOCAL:1
+ENDIF
+PRINTVL (LOCAL:1)++ + 5
+LOCAL:(LOCAL:0) ++
+LOCAL:(LOCAL:0) --
+PRINTVL LOCAL:1`), ["a", "x,y", "1", "6", "2"]);
+});
+
+test("DT_: 表データ", () => {
+	assert.deepEqual(lines(`DT_CREATE "t"
+PRINTFORML {RESULT},{DT_CREATE("t")},{DT_EXIST("t")},{DT_ROW_LENGTH("x")}
+DT_COLUMN_ADD "t", "type"
+DT_COLUMN_ADD "t", "n", "int8"
+DT_COLUMN_OPTIONS "t", "n", DEFAULT, 7
+DT_ROW_ADD "t", "type", "a"
+LOCAL = RESULT
+DT_ROW_ADD "t", "TYPE", "b", "n", 1000
+PRINTFORML {DT_ROW_LENGTH("t")},{DT_COLUMN_LENGTH("t")},{DT_COLUMN_EXIST("t", "n")},{RESULT > LOCAL}
+PRINTFORML %DT_CELL_GETS("t", 0, "type")%,{DT_CELL_GET("t", 0, "n")},{DT_CELL_GET("t", 1, "n")},%DT_CELL_GETS("t", 5, "type")%
+PRINTFORML {DT_CELL_SET("t", LOCAL, "type", "c", 1)},%DT_CELL_GETS("t", 0, "type")%,{DT_CELL_SET("t", 0, "type", 1)},{DT_CELL_SET("t", 0, "n")},{DT_CELL_ISNULL("t", 0, "n")}
+PRINTFORML {DT_ROW_REMOVE("t", LOCAL)},%DT_CELL_GETS("t", 0, "type")%
+DT_RELEASE "t"
+PRINTFORML {DT_EXIST("t")}`), ["1,0,1,-1", "2,3,1,1", "a,7,127,", "1,c,-2,1,1", "1,b", "0"]);
+	assert.match(title(`DT_CREATE "t"\nDT_ROW_ADD "t", "z", 1`).error!.message, /列"z"がありません/);
+});
+
+test("VARSETEX", () => {
+	const dim = "#DIMS S, 2, 3\n#DIM N, 2, 3\n";
+	assert.deepEqual(lines("CALL F", `@F
+${dim}VARSETEX "S:1:1", "x", 0
+VARSETEX @"N:{1}:0", 5, 0
+PRINTFORML [%S:0:1%][%S:1:0%][%S:1:1%][%S:1:2%]{N:0:0}{N:1:0}{N:1:2}
+VARSETEX "N:0:0", 3
+VARSETEX "LOCAL", 9, 1, 1, 3
+PRINTFORML {N:0:0}{N:1:2}{LOCAL}{LOCAL:1}{LOCAL:2}{LOCAL:3}`), ["[][][x][x]055", "330990"]);
+});
+
+test("FIND_CHARADATAは、SAVECHARAで作ったデータを探す", () => {
+	assert.deepEqual(lines(`ADDVOIDCHARA
+SAVECHARA "10", "x", 0
+SAVECHARA "1", "y", 0
+PRINTFORML {FIND_CHARADATA("1")}%RESULTS:0%,{FIND_CHARADATA("2")},{FIND_CHARADATA("1*")}%RESULTS:0%/%RESULTS:1%,{FIND_CHARADATA()}`), ["11,0,21/10,2"]);
+});
+
+test(".NETの正規表現", () => {
+	assert.deepEqual(lines(`PRINTFORML {STRCOUNT("Sake どぶろく NULL", "(?i)(?=.*\\\\bどぶろく\\\\b).*$|(?=.*\\\\bNULL\\\\b).*$")}
+PRINTFORML {STRCOUNT("大どぶろく", "\\\\bどぶろく\\\\b")},{STRCOUNT("ABC abc", "(?i)abc")},{STRCOUNT("ABC abc", "abc")}
+PRINTFORML {STRCOUNT("あア1-", "\\\\w")},{STRCOUNT("あア1-", "[\\\\W]")},{STRCOUNT("１2", "\\\\d")},{STRCOUNT("あア", "\\\\p{IsHiragana}")}
+PRINTFORML %REPLACE("abc", "b(?#注)", "[$0]")%,{STRCOUNT("a]", "[]a]")},{STRCOUNT("aa", "\\\\Aa")}`), ["1", "0,2,1", "3,1,2,1", "a[b]c,2,1"]);
+	assert.match(title(`PRINTVL STRCOUNT("a", "(")`).error!.message, /正しくありません/);
+});
+
+test("#DIMの初期値で画面の色を参照しても、変数の準備だけで失敗しない", () => {
+	const {vm} = compile(new Map([["ERB/A.ERH", "#DIM C = GETDEFCOLOR()"], ["ERB/A.ERB", "@SYSTEM_TITLE\nQUIT"]]));
+	vm.init();
+	assert.equal(vm.int("C"), 0xC0C0C0n);
+});
+
+test("SUMCARRAYは、添字を省いたキャラクタ変数も集計する", () => {
+	const r = title("ADDVOIDCHARA\nADDVOIDCHARA\nCV:0:0 = 3\nCV:1:0 = 4\nPRINTFORML {SUMCARRAY(CV)},{SUMCARRAY(CFLAG)}", "", {"ERB/A.ERH": "#DIM CHARADATA CV"});
+	assert.equal(r.error?.describe(), undefined);
+	assert.deepEqual(r.text, ["7,0"]);
+});
+
+test("RESETDATAとロードで、関数内の#DIM変数も初期値に戻る", () => {
+	assert.deepEqual(lines("CALL F\nCALL F\nRESETDATA\nCALL F", `@F
+#DIM N = 5
+#DIM A, 2
+#DIMS CONST C = "c"
+N ++
+A:1 ++
+PRINTFORML {N}{A:1}%C%`), ["61c", "72c", "61c"]);
+});
+
+test("タイトルに戻ると、グローバル変数だけを残してやり直す", () => {
+	const r = new Run({"ERB/A.ERB": `@SYSTEM_TITLE
+PRINTFORML {FLAG:1}{GLOBAL:1}{G}{CHARANUM}{LINECOUNT}
+INPUT
+FLAG:1 = 1
+GLOBAL:1 = 2
+G = 3
+ADDVOIDCHARA
+SETCOLOR 0xFF0000
+CALL F
+@F
+#DIM N
+N ++
+PRINTFORML N{N}
+INPUT
+THROW 停止`, "ERB/A.ERH": "#DIM G"});
+	for (let i = 0; i < 2; ++i) {
+		r.send("1");
+		assert.equal(r.text.at(-1), "N1");
+		if (i === 1) { r.send("1"); assert.match(r.error!.message, /停止/); } // エラーの後でも戻れる
+		r.toTitle();
+		assert.deepEqual(r.text, ["02000"]);
+		assert.equal(r.lines[0].pieces[0].style.color, "C0C0C0");
+	}
+});

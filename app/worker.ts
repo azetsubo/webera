@@ -11,14 +11,17 @@ export type FromWorker =
 	| {type: "ready"; settings: Settings; sprites: Map<string, Sprite>; warnings: string[]}
 	| {type: "output"; out: Output[]}
 	| {type: "request"; request: Request}
+	/** タイトルに戻る処理を始めた。これより前の出力や要求は古い */
+	| {type: "title"}
 	| {type: "end"; restart: boolean}
 	| {type: "savefailed"; message: string}
 	| {type: "exported"; zip: Uint8Array<ArrayBuffer>; count: number}
 	| {type: "error"; message: string};
-export type ToWorker = {type: "start"; id: string} | {type: "export"; id: string} | {type: "reply"; reply: Reply};
+export type ToWorker = {type: "start"; id: string} | {type: "export"; id: string} | {type: "reply"; reply: Reply} | {type: "title"};
 
 const post = (m: FromWorker) => self.postMessage(m);
 let gen: Generator<Request, {restart: boolean}, Reply> | undefined;
+let toTitle: (() => typeof gen) | undefined;
 
 function step(reply: Reply): void {
 	try {
@@ -87,6 +90,7 @@ async function start(id: string): Promise<void> {
 	const upper = (p: string) => p.replace(/\\/g, "/").toUpperCase();
 	gen = vm.start({
 		getFile: (n) => saves.get(n),
+		listFiles: () => saves.keys(),
 		setFile: (n, d) => {
 			if (d === null) { saves.delete(n); } else { saves.set(n, d); }
 			putSave(id, n, d).catch((e: unknown) => post({type: "savefailed", message: String(e)}));
@@ -97,11 +101,13 @@ async function start(id: string): Promise<void> {
 		exists: (p) => assets.has(upper(p)) || code.has(upper(p)),
 		gameText: (p) => { const d = code.get(upper(p)); return d && decodeText(d); },
 	});
+	toTitle = () => vm.toTitle();
 	step(null);
 }
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
 	const m = e.data;
 	if (m.type === "reply") { step(m.reply); return; }
+	if (m.type === "title") { post({type: "title"}); gen = toTitle!(); step(null); return; }
 	(m.type === "export" ? exportSaves(m.id) : start(m.id)).catch((err: unknown) => post({type: "error", message: err instanceof EraJSError ? err.describe() : String((err as Error).message ?? err)}));
 };

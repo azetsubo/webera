@@ -9,7 +9,8 @@ import Printer from "./printer";
 import {buildDim, type Dim} from "./property";
 import PRNG from "./random";
 import {runScenes} from "./scene";
-import type {EraGenerator, Output, Result} from "./statement";
+import type {EraGenerator, Output, Reply, Request, Result} from "./statement";
+import type {DataTable} from "./statement/datatable";
 import {type Args, methods} from "./statement/methods";
 import {byteLen} from "./strutil";
 import {CalcCell, Cell, Character, type Leaf} from "./value";
@@ -18,12 +19,15 @@ export type External = {
 	/** セーブデータの読み書き。同期で返すこと(永続化は呼び出し側で行う) */
 	getFile(name: string): string | null | undefined;
 	setFile(name: string, data: string | null): void;
+	listFiles?(): Iterable<string>;
 	getTime(): number;
 	emit(out: Output[]): void;
 	sprite?(name: string): {width: number; height: number} | undefined;
 	exists?(path: string): boolean;
 	gameText?(path: string): string | undefined;
 };
+/** ゲームの実行。入力待ちのたびに要求を返す */
+export type Session = Generator<Request, {restart: boolean}, Reply>;
 type Context = {fn: Fn; dynamic: Map<string, Cell>};
 export type Code = {csv: Csv; config: Config; fnList: Fn[]; headerDims: Dim[]; unusable: Map<string, string>};
 
@@ -57,6 +61,7 @@ export default class VM {
 	public globalMap = new Map<string, Cell>();
 	public characterList: Character[] = [];
 	public maps = new Map<string, Map<string, string>>();
+	public tables = new Map<string, DataTable>();
 	public external!: External;
 	public printer!: Printer;
 
@@ -190,9 +195,7 @@ export default class VM {
 				cell.clear();
 			}
 		}
-		for (const fn of this.code.fnList) {
-			for (const n of ["LOCAL", "LOCALS", "ARG", "ARGS"]) { fn.statics.get(n)?.clear(); }
-		}
+		for (const fn of this.code.fnList) { fn.resetStatics(); }
 		const g = (n: string) => this.globalMap.get(n)!;
 		g("ITEMPRICE").load(csv.price);
 		g("STR").load(csv.names.get("STR")!);
@@ -432,20 +435,35 @@ export default class VM {
 	}
 	public unwind(): void { this.stack = []; }
 
-	public init(): void {
+	private newPrinter(emit: (o: Output[]) => void): void {
+		const c = this.config;
+		this.printer = new Printer(emit, {
+			color: c.foreColor, focus: c.focusColor, font: "", bold: false, italic: false, strike: false, underline: false,
+		}, c.backColor, c.printCLength, c.maxLog);
+	}
+	/** 変数を用意する。#DIMの初期値で画面の色などを参照することがあるので、表示先も先に作る */
+	public init(emit: (o: Output[]) => void = () => {}): void {
+		this.newPrinter(emit);
 		this.define();
 		this.buildHeader();
 		this.resetData();
 	}
 
-	public *start(external: External): Generator<import("./statement").Request, {restart: boolean}, import("./statement").Reply> {
+	public *start(external: External): Session {
 		this.external = external;
-		const c = this.config;
-		this.printer = new Printer((o) => external.emit(o), {
-			color: c.foreColor, focus: c.focusColor, font: "", bold: false, italic: false, strike: false, underline: false,
-		}, c.backColor, c.printCLength, c.maxLog);
-		this.init();
-		this.printer.push({type: "background", color: c.backColor});
+		this.init((o) => external.emit(o));
+		return yield* this.play();
+	}
+	/** タイトル画面からやり直す。グローバル変数は残る(本家の「タイトル画面へ戻る」と同じ)。前の実行は捨てること */
+	public *toTitle(): Session {
+		this.newPrinter((o) => this.external.emit(o));
+		this.lastInput = {};
+		this.unwind();
+		this.resetData();
+		return yield* this.play();
+	}
+	private *play(): Session {
+		this.printer.push({type: "background", color: this.config.backColor});
 		this.printer.push({type: "title", value: this.windowTitle});
 		try {
 			return {restart: yield* runScenes(this)};

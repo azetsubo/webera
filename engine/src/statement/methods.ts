@@ -1,11 +1,13 @@
 import {fail} from "../error";
 import {type Expr, Variable} from "../expr";
 import {colorByName, escapeHtml, plainText} from "../html";
-import {parseForm} from "../parser/expr";
+import ExprParser, {parseForm} from "../parser/expr";
+import {regex} from "../regex";
 import * as save from "../save";
 import {byteLen, byteToIndex, strToInt, subBytes, toFull, toHalf} from "../strutil";
 import type {Leaf} from "../value";
 import type VM from "../vm";
+import {tableMethods} from "./datatable";
 
 export type ArrayRef = {type: "number" | "string"; length: number; get(i: number): Leaf; set(i: number, v: Leaf): void};
 
@@ -66,6 +68,7 @@ export class Args {
 		if (!cell.isChar) { fail(`${this.name}の第${i + 1}引数はキャラクタ変数でなければなりません`); }
 		const index = v.reduceIndex(this.vm);
 		const elem = index.length > cell.dims.length ? index.slice(1) : index;
+		while (elem.length < cell.dims.length) { elem.push(0); } // 省くとキャラ番号が添字と取り違えられる
 		const vm = this.vm;
 		return {
 			type: cell.type, length: vm.characterList.length,
@@ -126,18 +129,6 @@ function findElement(a: Args, last: boolean): bigint {
 	else { for (let i = s; i < e; ++i) { if (hit(i)) { return BigInt(i); } } }
 	return -1n;
 }
-const cache = new Map<string, RegExp>();
-function regex(source: string, flags = ""): RegExp {
-	const key = flags + "/" + source;
-	let r = cache.get(key);
-	if (!r) {
-		try { r = new RegExp(source.replace(/\\A/g, "^").replace(/\\[zZ]/g, "$"), flags); } catch { return fail(`正規表現"${source}"が正しくありません`); }
-		if (cache.size > 500) { cache.clear(); }
-		cache.set(key, r);
-	}
-	r.lastIndex = 0;
-	return r;
-}
 function isqrt(v: bigint): bigint {
 	if (v < 0n) { return fail("SQRTに負の値は使えません"); }
 	return BigInt(Math.floor(Math.sqrt(Number(v))));
@@ -181,6 +172,13 @@ const csvInt = (key: string): Method => (vm, a) => {
 	const i = new Variable(key, [{reduce: () => 0n}, e ?? fail(`CSV${key}の第2引数がありません`)]).reduceIndex(vm)[1];
 	return BigInt(template(vm, a).ints.get(key)!.get(i) ?? 0);
 };
+/** SAVECHARA・SAVEVARで作ったファイルを探す。*と?が使える */
+function findFiles(vm: VM, kind: "chara" | "var", pattern: string): bigint {
+	const re = new RegExp(`^dat/${kind}_(${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")})\\.dat$`, "i");
+	const hit = [...vm.external.listFiles?.() ?? []].map((n) => re.exec(n)?.[1] ?? "").filter((n) => n !== "").sort();
+	hit.forEach((n, i) => vm.set("RESULTS", n, i));
+	return BigInt(hit.length);
+}
 const maps = (vm: VM) => vm.maps;
 
 export const methods: Record<string, Method> = {
@@ -298,7 +296,7 @@ export const methods: Record<string, Method> = {
 			return a.str(0).replace(regex(a.str(1), "g"), () => String(i < arr.size ? arr.at(i++) : ""));
 		}
 		if (mode === 2) { return a.str(0).split(a.str(1)).join(a.str(2)); }
-		return a.str(0).replace(regex(a.str(1), "g"), a.str(2).replace(/\$\{(\w+)\}/g, "$<$1>"));
+		return a.str(0).replace(regex(a.str(1), "g"), a.str(2).replace(/\$\{(\w+)\}/g, "$<$1>").replace(/\$0/g, "$$&"));
 	},
 	REGEXPMATCH: (vm, a) => {
 		const all = [...a.str(0).matchAll(regex(a.str(1), "g"))];
@@ -363,6 +361,8 @@ export const methods: Record<string, Method> = {
 
 	// セーブ・時刻
 	CHKDATA: (vm, a) => { const c = save.check(vm, a.num(0)); vm.set("RESULTS", c.text); return BigInt(c.state); },
+	FIND_CHARADATA: (vm, a) => findFiles(vm, "chara", a.str(0, "*")),
+	FIND_VARDATA: (vm, a) => findFiles(vm, "var", a.str(0, "*")),
 	CHKCHARADATA: (vm, a) => { const c = save.checkFile(vm, "chara", a.str(0)); vm.set("RESULTS", c.text); return BigInt(c.state); },
 	CHKVARDATA: (vm, a) => { const c = save.checkFile(vm, "var", a.str(0)); vm.set("RESULTS", c.text); return BigInt(c.state); },
 	CHKGLOBALDATA: (vm) => { const c = save.checkFile(vm, "global", ""); vm.set("RESULTS", c.text); return BigInt(c.state); },
@@ -421,6 +421,28 @@ export const methods: Record<string, Method> = {
 	ENUMVARBEGINSWITH: (vm, a) => vm.enumerate([...vm.globalMap.keys()], (n) => n.startsWith(a.str(0).toUpperCase()), a),
 	ENUMVARENDSWITH: (vm, a) => vm.enumerate([...vm.globalMap.keys()], (n) => n.endsWith(a.str(0).toUpperCase()), a),
 	ENUMVARWITH: (vm, a) => vm.enumerate([...vm.globalMap.keys()], (n) => n.includes(a.str(0).toUpperCase()), a),
+	VARSETEX: (vm, a) => {
+		const p = new ExprParser(a.str(0));
+		const v = p.variable();
+		p.end();
+		const cell = v.getCell(vm);
+		if (cell.isConst) { fail(`VARSETEX: 定数${cell.name}は変更できません`); }
+		const value = a.has(1) ? a.val(1) : cell.type === "number" ? 0n : "";
+		if ((typeof value === "string") !== (cell.type === "string")) { fail(`VARSETEX: 変数${cell.name}と値の型が一致しません`); }
+		const index = v.reduceIndex(vm).slice(cell.isChar ? 1 : 0);
+		const {dims} = cell;
+		const n = dims.length;
+		if (n === 0) { return 1n; }
+		// 文字列の多次元配列では「全次元」の指定が効かない。3次元で終わりを省くと何もしない。どちらも本家の動作
+		const all = a.int(2, 1n) !== 0n && cell.type === "number";
+		const from = Math.max(a.num(3, 0), n > 1 ? index[n - 1] ?? 0 : 0);
+		const to = Math.min(a.num(4, n === 3 ? 0 : dims[n - 1]), dims[n - 1]);
+		const rows: number[][] = n === 1 ? [[]] : n === 2 ?
+			(all ? Array.from({length: dims[0]}, (_, i) => [i]) : [[index[0] ?? 0]]) :
+			(all ? Array.from({length: dims[0] * dims[1]}, (_, i) => [Math.floor(i / dims[1]), i % dims[1]]) : [[index[0] ?? 0, index[1] ?? 0]]);
+		for (const r of rows) { for (let i = from; i < to; ++i) { cell.set(vm, value, [...(cell.isChar ? [0] : []), ...r, i]); } }
+		return 1n;
+	},
 	GETDOINGFUNCTION: (vm) => vm.context().fn.name,
 
 	// 連想配列(EM拡張)
@@ -456,6 +478,8 @@ export const methods: Record<string, Method> = {
 	GETTEXTBOX: () => "", SETTEXTBOX: () => 1n, MOVETEXTBOX: () => 1n, RESUMETEXTBOX: () => 1n,
 };
 
+Object.assign(methods, tableMethods);
+
 /** 描画キャンバス等、ブラウザ版では失敗(0)を返して続行させる関数 */
 export const STUBBED = ("GCREATE GCREATEFROMFILE GCREATED GDISPOSE GCLEAR GFILLRECTANGLE GDRAWG GDRAWGWITHMASK GDRAWGWITHROTATE GDRAWSPRITE GDRAWTEXT " +
 	"GDRAWLINE GDASHSTYLE GSETCOLOR GGETCOLOR GSETBRUSH GSETFONT GSETPEN GGETPEN GGETPENWIDTH GGETBRUSH GGETFONTSIZE GGETFONTSTYLE GGETTEXTSIZE " +
@@ -467,9 +491,8 @@ for (const n of STUBBED) {
 }
 
 /** 値を返せないと処理が壊れるので、使われた時点で未対応と伝えて止める */
-export const UNSUPPORTED = ("ARRAYMSORTEX VARSETEX ENUMFILES FIND_CHARADATA FIND_VARDATA GGETFONT HTML_STRINGLINES HTML_SUBSTRING MAP_FROMXML MAP_TOXML " +
-	"DT_CELL_GET DT_CELL_GETS DT_CELL_ISNULL DT_CELL_SET DT_CLEAR DT_COLUMN_ADD DT_COLUMN_EXIST DT_COLUMN_LENGTH DT_COLUMN_NAMES " +
-	"DT_COLUMN_REMOVE DT_CREATE DT_EXIST DT_FROMXML DT_NOCASE DT_RELEASE DT_ROW_ADD DT_ROW_LENGTH DT_ROW_REMOVE DT_ROW_SET DT_SELECT DT_TOXML " +
+export const UNSUPPORTED = ("ARRAYMSORTEX ENUMFILES GGETFONT HTML_STRINGLINES HTML_SUBSTRING MAP_FROMXML MAP_TOXML " +
+	"DT_FROMXML DT_NOCASE DT_SELECT DT_TOXML " +
 	"XML_ADDATTRIBUTE XML_ADDATTRIBUTE_BYNAME XML_ADDNODE XML_ADDNODE_BYNAME XML_DOCUMENT XML_EXIST XML_GET XML_GET_BYNAME XML_RELEASE " +
 	"XML_REMOVEATTRIBUTE XML_REMOVEATTRIBUTE_BYNAME XML_REMOVENODE XML_REMOVENODE_BYNAME XML_REPLACE XML_REPLACE_BYNAME XML_SET XML_SET_BYNAME " +
 	"XML_TOSTR").split(" ");

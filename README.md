@@ -54,7 +54,7 @@ CSVフォルダとERBフォルダを含むZIPを選びます。文字コード(S
 
 - Emuera本体のテキスト形式の `.sav`
 - DLLプラグイン、CALLSHARP、キー状態の取得、ウィンドウ操作などWindows専用の機能
-- XML_*、DT_* と一部のEM/EE拡張関数(使った時点でエラーになります)
+- XML_*、表データの検索とXML変換(DT_SELECTなど)と一部のEM/EE拡張関数(使った時点でエラーになります)
 - G*系の画像描画、CBG、アニメーション画像(無視されます。静止画のHTML_PRINT / PRINT_IMGは表示できます)
 - HTML_PRINTの `div` などの細かい配置
 

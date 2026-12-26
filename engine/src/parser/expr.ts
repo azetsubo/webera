@@ -99,7 +99,9 @@ export default class ExprParser {
 		const two = this.s.substr(this.i, 2);
 		if (two === "++" || two === "--") {
 			this.i += 2;
-			return new IncDec(this.variable(), two === "++" ? 1n : -1n, false);
+			const v = this.primary(false); // ++(LOCAL:1) のように括弧で囲んでもよい
+			if (!(v instanceof Variable)) { return fail(`${two}の後には変数が必要です`); }
+			return new IncDec(v, two === "++" ? 1n : -1n, false);
 		}
 		if (c === "-" || c === "+" || c === "!" || c === "~") {
 			this.i += 1;
@@ -118,7 +120,7 @@ export default class ExprParser {
 			this.i += 1;
 			const e = this.expr();
 			this.need(")");
-			return e;
+			return !isIndex && e instanceof Variable ? this.postfix(e) : e;
 		}
 		if (c === "\"") { return new Const(this.str()); }
 		if (c === "@" && this.s[this.i + 1] === "\"") {
@@ -148,14 +150,14 @@ export default class ExprParser {
 			return new Call(id, this.args(")"));
 		}
 		const v = this.varTail(id, isIndex);
-		if (!isIndex) {
-			const two = this.s.substr(this.i, 2);
-			if (two === "++" || two === "--") {
-				this.i += 2;
-				return new IncDec(v, two === "++" ? 1n : -1n, true);
-			}
-		}
-		return v;
+		return isIndex ? v : this.postfix(v);
+	}
+	private postfix(v: Variable): Expr {
+		this.ws();
+		const two = this.s.substr(this.i, 2);
+		if (two !== "++" && two !== "--") { return v; }
+		this.i += 2;
+		return new IncDec(v, two === "++" ? 1n : -1n, true);
 	}
 
 	private varTail(id: string, isIndex: boolean): Variable {
