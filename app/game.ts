@@ -19,6 +19,8 @@ export class Game {
 	private request: Request | null = null;
 	private timer = 0;
 	private skip = false;
+	/** スキップの固定。入力の画面が出てもスキップを切らない */
+	private locked = false;
 	/** 読み込みが終わると入る。タイトルに戻る時に使い回す */
 	private loaded?: Extract<FromWorker, {type: "ready"}>;
 	/** タイトルに戻る指示を出し、エンジンの返事を待っている間のタイマー */
@@ -41,6 +43,7 @@ export class Game {
 			// エラー文や選択中の文字では、コピーできるように通常のメニューを出す
 			if ((e.target as Element).closest(".error") || String(getSelection()) !== "") { return; }
 			e.preventDefault();
+			if (this.locked) { this.setSkip(false); return; }
 			this.setSkip(true);
 			this.click(e, 2);
 		});
@@ -48,7 +51,21 @@ export class Game {
 			const b = (e.target as Element).closest("button");
 			if (b && this.request?.type === "input") { this.input.value = ""; this.reply({text: b.textContent!, clicked: 1}); }
 		});
-		on($("#skip"), "click", () => this.setSkip(!this.skip));
+		// 短く押すと切り替え、長押しで固定。長押しの後に来るclickでは切り替えない
+		let hold = 0;
+		let held = false;
+		on($("#skip"), "pointerdown", (e: PointerEvent) => {
+			clearTimeout(hold);
+			held = false;
+			if (e.button !== 0 || this.locked) { return; }
+			hold = window.setTimeout(() => { held = true; this.setSkip(true, true); }, 500);
+		});
+		for (const type of ["pointerup", "pointerleave", "pointercancel"]) { on($("#skip"), type, () => clearTimeout(hold)); }
+		on($("#skip"), "contextmenu", (e: Event) => e.preventDefault());
+		on($("#skip"), "click", (e: MouseEvent) => {
+			if (held && e.detail !== 0) { held = false; return; }
+			this.setSkip(!this.skip);
+		});
 		on($("#larger"), "click", () => this.zoom(1.15));
 		on($("#smaller"), "click", () => this.zoom(1 / 1.15));
 		on($("#wrap"), "click", () => { this.screen.setWrap(!this.screen.wrap); this.buttons(); this.screen.bottom(); });
@@ -137,6 +154,7 @@ export class Game {
 	}
 	private finish(text: string): void {
 		this.request = null;
+		this.setSkip(false);
 		this.showKeys([]);
 		this.status.textContent = text;
 		this.screen.bottom();
@@ -184,7 +202,7 @@ export class Game {
 			this.showKeys([]);
 			this.status.textContent = r.timeout !== undefined && r.force ? "" : "▼ 画面をタップ / Enterで次へ";
 		} else {
-			this.setSkip(false);
+			if (!this.locked) { this.setSkip(false); }
 			this.screen.activate(r.keep ?? false);
 			this.showKeys(this.screen.numbers());
 			this.status.textContent = r.mode === "int" ? "数字を入力するか、選択肢をタップ" : "文字を入力";
@@ -272,9 +290,13 @@ export class Game {
 		$("#wrap").setAttribute("aria-pressed", String(this.screen.wrap));
 		$("#columns").setAttribute("aria-pressed", String(this.info.fitColumns ?? false));
 	}
-	private setSkip(on: boolean): void {
+	private setSkip(on: boolean, lock = false): void {
 		this.skip = on;
-		$("#skip").setAttribute("aria-pressed", String(on));
+		this.locked = lock;
+		const b = $("#skip");
+		b.setAttribute("aria-pressed", String(on));
+		b.classList.toggle("locked", lock);
+		b.textContent = lock ? "スキップ固定" : "スキップ";
 		if (on && this.request?.type === "wait" && !this.request.force) { this.submit(""); }
 	}
 }
