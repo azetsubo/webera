@@ -1,6 +1,7 @@
 import type {Line} from "../error";
 import type {Leaf} from "../value";
 import type VM from "../vm";
+import type {GraphicsOp} from "./graphics";
 
 export type Style = {
 	color: string; focus: string; font: string;
@@ -16,7 +17,8 @@ export type Piece = {
 	title?: string;
 	/** 行頭からの位置(文字サイズの1/100単位) */
 	pos?: number;
-	img?: {src: string; srcb?: string; width?: number; height?: number; ypos?: number};
+	/** spriteは画面側の描画命令{op:"sprite"}の番号。無ければその名前の画像はない */
+	img?: {src: string; sprite?: number; srcb?: string; width?: number; height?: number; ypos?: number};
 	/** 塗りつぶし・空白(文字サイズの1/100単位) */
 	shape?: {type: "rect" | "space"; x: number; y: number; width: number; height: number};
 };
@@ -29,6 +31,7 @@ export type Output =
 	| {type: "title"; value: string}
 	| {type: "sound"; action: "bgm" | "se" | "stopbgm" | "stopse" | "bgmvolume" | "sevolume"; value: string}
 	| {type: "island"; children: Piece[][] | null}
+	| {type: "graphics"; op: GraphicsOp}
 	| {type: "debug"; value: string};
 
 export type Request =

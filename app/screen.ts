@@ -1,6 +1,5 @@
-import type {Output, Piece, Style} from "../engine/src/index";
-import type {Sprite} from "./sprites";
-import {loadAsset} from "./storage";
+import type {GraphicsOp, Output, Piece, Style} from "../engine/src/index";
+import {Compositor} from "./compositor";
 import type {Settings} from "./worker";
 
 /** 文字を種類ごとに分ける。1=半角 2=和文(どのフォントでも全角幅) 3=記号・罫線(幅がフォント次第) */
@@ -18,8 +17,7 @@ export class Screen {
 	private generation = 1;
 	private active = 0;
 	private settings!: Settings;
-	private sprites = new Map<string, Sprite>();
-	private bitmaps = new Map<string, Promise<ImageBitmap | null>>();
+	private images: Compositor;
 	private grid = false;
 	private island: HTMLElement;
 	public zoom = Number(localStorage.getItem("zoom")) || 1;
@@ -30,18 +28,18 @@ export class Screen {
 	public columns: number | null | undefined;
 
 	/** resizeは桁数が決まった時と変わった時に呼ばれる */
-	public constructor(private view: HTMLElement, private log: HTMLElement, private id: string, private auto: boolean, private resize: (columns: number | null) => void) {
+	public constructor(private view: HTMLElement, private log: HTMLElement, id: string, private auto: boolean, private resize: (columns: number | null) => void) {
+		this.images = new Compositor(id);
 		this.island = document.createElement("div");
 		this.island.className = "island";
 		view.append(this.island);
 		this.observer = new ResizeObserver(() => { const b = this.atBottom(); this.fit(); if (b) { this.bottom(); } });
 		this.observer.observe(view);
 	}
-	public dispose(): void { this.observer.disconnect(); this.island.remove(); }
+	public dispose(): void { this.observer.disconnect(); this.images.dispose(); this.island.remove(); }
 
-	public setup(s: Settings, sprites: Map<string, Sprite>): void {
+	public setup(s: Settings): void {
 		this.settings = s;
-		this.sprites = sprites;
 		const font = `"${s.fontName.replace(/["\\]/g, "")}", "ＭＳ ゴシック", "MS Gothic", "BIZ UDGothic", "Osaka-Mono", "Noto Sans Mono CJK JP", "Noto Sans CJK JP", "Noto Sans JP", monospace`;
 		this.log.style.fontFamily = font;
 		this.log.style.color = "#" + s.foreColor;
@@ -102,6 +100,7 @@ export class Screen {
 
 	public apply(out: Output[], other: (o: Output) => void): void {
 		const frag = document.createDocumentFragment();
+		const ops: GraphicsOp[] = [];
 		for (const o of out) {
 			switch (o.type) {
 				case "content": {
@@ -127,10 +126,12 @@ export class Screen {
 				case "island":
 					this.island.replaceChildren(...(o.children ?? []).map((l) => this.line(l)));
 					break;
+				case "graphics": this.images.define(o.op); ops.push(o.op); break;
 				default: other(o);
 			}
 		}
 		this.log.append(frag);
+		this.images.run(ops);
 		const max = Math.min(this.settings.maxLog, 3000);
 		if (this.lines.length > max) { for (const l of this.lines.splice(0, this.lines.length - max)) { l.remove(); } }
 	}
@@ -213,26 +214,13 @@ export class Screen {
 
 	private image(img: NonNullable<Piece["img"]>): HTMLElement {
 		const el = document.createElement("span");
-		const s = this.sprites.get(img.src.toUpperCase());
+		const s = img.sprite === undefined ? undefined : this.images.size(img.sprite);
 		if (!s) { el.textContent = `[画像:${img.src}]`; el.className = "missing"; return el; }
 		el.className = "shape";
 		const h = img.height ? Math.abs(img.height) : img.width ? img.width * s.height / s.width : 100;
 		const w = img.width ? Math.abs(img.width) : h * s.width / s.height;
 		el.style.width = `${w / 100}em`;
-		const c = document.createElement("canvas");
-		c.width = s.width;
-		c.height = s.height;
-		c.style.cssText = `left:0;top:${(img.ypos ?? 0) / 100}em;width:${w / 100}em;height:${h / 100}em`;
-		el.append(c);
-		void this.bitmap(s.path).then((b) => { if (b) { c.getContext("2d")!.drawImage(b, s.x, s.y, s.width, s.height, 0, 0, s.width, s.height); } });
+		el.append(this.images.show(img.sprite!, w / 100, h / 100, (img.ypos ?? 0) / 100));
 		return el;
-	}
-	private bitmap(path: string): Promise<ImageBitmap | null> {
-		let p = this.bitmaps.get(path);
-		if (!p) {
-			p = loadAsset(this.id, path).then((b) => b ? createImageBitmap(b) : null).catch(() => null);
-			this.bitmaps.set(path, p);
-		}
-		return p;
 	}
 }

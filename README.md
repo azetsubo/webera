@@ -61,7 +61,8 @@ CSVフォルダとERBフォルダを含むZIPを選びます。文字コード(S
 - Emuera本体のテキスト形式の `.sav`
 - DLLプラグイン、CALLSHARP、キー状態の取得、ウィンドウ操作などWindows専用の機能
 - XML_*、表データの検索とXML変換(DT_SELECTなど)と一部のEM/EE拡張関数(使った時点でエラーになります)
-- G*系の画像描画、CBG、アニメーション画像(無視されます。静止画のHTML_PRINT / PRINT_IMGは表示できます)
+- 画像合成のうち、文字と線の描画(GDRAWTEXT、GDRAWLINEなど)、マスクと回転、色の読み取り(GGETCOLOR、SPRITEGETCOLOR)、GSAVE / GLOAD、CBG(0を返して続行します。GCREATE、GDRAWG、GDRAWSPRITE、SPRITECREATE、SPRITEANIMECREATEなどの合成とアニメーションは使えます)
+- `<img>` の `srcb`(選択中だけ別の画像にする指定)
 - HTML_PRINTの `div` などの細かい配置
 
 ## 開発

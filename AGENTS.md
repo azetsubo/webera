@@ -38,7 +38,7 @@ Git Bash:
 
 ## 作り
 
-- `app/main.ts` 一覧画面、`game.ts` 進行と入力、`screen.ts` 表示、`worker.ts` エンジンの実行、`importer.ts` / `unzip.ts` ゲームの追加、`storage.ts` IndexedDB、`sw.ts` オフライン用キャッシュ
+- `app/main.ts` 一覧画面、`game.ts` 進行と入力、`screen.ts` 表示、`compositor.ts` 画像の合成と描画、`worker.ts` エンジンの実行、`importer.ts` / `unzip.ts` ゲームの追加、`storage.ts` IndexedDB、`sw.ts` オフライン用キャッシュ
 - エンジンはWeb Workerの中で動く同期ジェネレーター。入力待ちの時だけ `yield` する。`engine/` ではブラウザやNodeのAPIを使わない。
 - 関数の本体は、最初に呼ばれた時に解析する。構文エラーはその行を実行した時に出る。
 
@@ -50,6 +50,7 @@ Git Bash:
 - **更新の反映:** Service Workerのため、新しい版が出るのは2回目の再読み込みから。
 - **文字幅:** 半角0.5・全角1の升目に合わせている(`screen.ts`)。行の組み立てを変えたら、等幅でないフォントでも桁を確かめる。
 - **選択肢の世代:** 入力が確定すると、それまでのボタンは無効になる。`request.keep` の時だけ前のものを残す。
+- **画像:** 表示中の画像は元の絵とつながっていて、GCLEARやGDRAWSPRITEで描き直すと表示済みの行も変わる(本家と同じ)。スプライトを破棄した時に表示済みの絵を残すのは、本家とあえて変えている点。
 - **番号ボタン:** 画面下の `#keys` は、タッチ端末(`pointer: coarse`)でだけ表示する。
 
 本家に合わせた、間違えやすい構文:

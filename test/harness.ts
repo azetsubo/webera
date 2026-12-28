@@ -1,4 +1,4 @@
-import {compile, type EraJSError, type Output, type Piece, type Request} from "../engine/src/index";
+import {compile, type EraJSError, type External, type Output, type Piece, type Request} from "../engine/src/index";
 
 export class Run {
 	public lines: Array<{text: string; pieces: Piece[]; align?: string}> = [];
@@ -10,7 +10,7 @@ export class Run {
 	public vm;
 	public error?: EraJSError;
 	private gen;
-	public constructor(files: Record<string, string>, saves?: Map<string, string>) {
+	public constructor(files: Record<string, string>, saves?: Map<string, string>, external: Partial<External> = {}) {
 		if (saves) { this.saves = saves; }
 		const {vm, warnings} = compile(new Map(Object.entries(files)));
 		this.warnings = warnings;
@@ -28,6 +28,7 @@ export class Run {
 					if (o.type === "clear") { this.lines.length = Math.max(0, this.lines.length - o.count); }
 				}
 			},
+			...external,
 		});
 		this.step(null);
 	}

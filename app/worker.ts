@@ -1,14 +1,14 @@
 import {zipSync} from "fflate";
-import {compile, describeSave, EraJSError, type Output, type Reply, type Request} from "../engine/src/index";
+import {compile, describeSave, EraJSError, type Output, type Reply, type Request, type Size} from "../engine/src/index";
 import {writeSave} from "./emuerasave";
-import {parseSprites, type Sprite} from "./sprites";
+import {imageSize, parseSprites, unsized} from "./sprites";
 import {assetNames, type Files, loadAsset, loadCode, loadSaves, putSave} from "./storage";
 import {decodeText} from "./text";
 
 export type Settings = {columns: number; fontSize: number; lineHeight: number; fontName: string; foreColor: string; focusColor: string; maxLog: number};
 export type FromWorker =
 	| {type: "progress"; text: string}
-	| {type: "ready"; settings: Settings; sprites: Map<string, Sprite>; warnings: string[]}
+	| {type: "ready"; settings: Settings; warnings: string[]}
 	| {type: "output"; out: Output[]}
 	| {type: "request"; request: Request}
 	/** タイトルに戻る処理を始めた。これより前の出力や要求は古い */
@@ -36,24 +36,22 @@ function step(reply: Reply): void {
 	}
 }
 
-async function measure(id: string, sprites: Map<string, Sprite>, assets: Set<string>): Promise<void> {
-	const size = new Map<string, Promise<{width: number; height: number} | null>>();
-	await Promise.all([...sprites].map(async ([name, s]) => {
-		if (!assets.has(s.path)) { sprites.delete(name); return; }
-		if (s.width > 0 && s.height > 0) { return; }
-		if (!size.has(s.path)) {
-			size.set(s.path, (async () => {
-				try {
-					const b = await createImageBitmap((await loadAsset(id, s.path))!);
-					const r = {width: b.width, height: b.height};
-					b.close();
-					return r;
-				} catch { return null; }
-			})());
-		}
-		const r = await size.get(s.path)!;
-		if (r) { s.width = r.width - s.x; s.height = r.height - s.y; } else { sprites.delete(name); }
+/** 画像の大きさを調べる。読めないものは結果に入れない */
+async function measure(id: string, paths: Iterable<string>): Promise<Map<string, Size>> {
+	const out = new Map<string, Size>();
+	await Promise.all([...paths].map(async (path) => {
+		try {
+			const blob = (await loadAsset(id, path))!;
+			let size = imageSize(new Uint8Array(await blob.slice(0, 64).arrayBuffer()));
+			if (!size) {
+				const b = await createImageBitmap(blob);
+				size = {width: b.width, height: b.height};
+				b.close();
+			}
+			out.set(path, size);
+		} catch { /* 壊れた画像は、無いものとして扱う */ }
 	}));
+	return out;
 }
 
 function scripts(code: Files): Map<string, string> {
@@ -80,9 +78,15 @@ async function start(id: string): Promise<void> {
 	if (!code) { throw new Error("ゲームのデータが見つかりません"); }
 	const saves = await loadSaves(id);
 	const assets = new Set(await assetNames(id));
-	const sprites = parseSprites(code);
-	await measure(id, sprites, assets);
-	const compiled = compile(scripts(code), (done, total) => post({type: "progress", text: `スクリプトを解析しています… ${done}/${total}`}));
+	const text = scripts(code);
+	const need = unsized(code);
+	// 実行中は大きさを調べに行けないので、使うゲームでは先に全部調べておく
+	if ([...text].some(([k, t]) => k.startsWith("ERB/") && /GCREATEFROMFILE/i.test(t))) {
+		for (const p of assets) { if (/\.(png|jpe?g|gif|bmp|webp)$/i.test(p)) { need.add(p); } }
+	}
+	const sizes = await measure(id, [...need].filter((p) => assets.has(p)));
+	const sprites = parseSprites(code, (p) => assets.has(p), (p) => sizes.get(p));
+	const compiled = compile(text, (done, total) => post({type: "progress", text: `スクリプトを解析しています… ${done}/${total}`}));
 	vm = compiled.vm;
 	const c = vm.config;
 	const upper = (p: string) => p.replace(/\\/g, "/").toUpperCase();
@@ -95,12 +99,13 @@ async function start(id: string): Promise<void> {
 		},
 		getTime: () => Date.now(),
 		emit: (out) => post({type: "output", out}),
-		sprite: (n) => sprites.get(n.toUpperCase()),
+		sprites,
+		imageSize: (p) => sizes.get(p),
 		exists: (p) => assets.has(upper(p)) || code.has(upper(p)),
 		gameText: (p) => { const d = code.get(upper(p)); return d && decodeText(d); },
 	});
 	post({
-		type: "ready", sprites, warnings: compiled.warnings,
+		type: "ready", warnings: compiled.warnings,
 		settings: {
 			columns: vm.columns, fontSize: c.fontSize, lineHeight: c.lineHeight, fontName: c.fontName,
 			foreColor: c.foreColor, focusColor: c.focusColor, maxLog: c.maxLog,

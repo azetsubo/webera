@@ -118,7 +118,7 @@ export class Game {
 		clearTimeout(this.returning);
 		for (const a of Object.values(this.audio)) { a.pause(); }
 		this.clear();
-		this.screen.setup(this.loaded.settings, this.loaded.sprites);
+		this.screen.setup(this.loaded.settings);
 		// スクリプトが無限ループしているなどで返事がなければ、起動からやり直す
 		this.returning = window.setTimeout(() => this.start(), 5000);
 		this.send({type: "title"});
@@ -141,7 +141,7 @@ export class Game {
 			case "ready":
 				this.loaded = m;
 				this.status.textContent = "";
-				this.screen.setup(m.settings, m.sprites);
+				this.screen.setup(m.settings);
 				this.send({type: "begin"});
 				if (m.warnings.length > 0) { this.debug(`読み込み時の警告 ${m.warnings.length}件\n` + m.warnings.slice(0, 300).join("\n")); }
 				break;

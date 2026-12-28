@@ -98,6 +98,8 @@ export default class Printer {
 		public readonly baseBackground: string,
 		private cellWidth: number,
 		private maxLog: number,
+		/** 画像の名前から、画面側での番号を得る */
+		private sprite: (name: string) => number | undefined,
 	) {
 		this.style = base;
 		this.background = baseBackground;
@@ -138,7 +140,15 @@ export default class Printer {
 		this.chunks.push({text: cell, style, button: ++this.buttonId, value});
 	}
 	public piece(p: Omit<Piece, "style">): void {
-		if (!this.skip) { this.chunks.push({...p, style: this.style}); }
+		if (!this.skip) { this.chunks.push(...this.bind([{...p, style: this.style}])); }
+	}
+
+	private bind(pieces: Piece[]): Piece[] {
+		for (const {img} of pieces) {
+			const key = img && this.sprite(img.src);
+			if (key !== undefined) { img!.sprite = key; }
+		}
+		return pieces;
 	}
 
 	/** 溜まっている文字を行として確定する。forceなら空行も出す */
@@ -202,12 +212,13 @@ export default class Printer {
 	public html(text: string, toBuffer = false): void {
 		if (this.skip) { return; }
 		const lines = parseHtml(text, this.base, () => ++this.buttonId);
+		for (const l of lines) { this.bind(l.pieces); }
 		if (toBuffer) { for (const l of lines) { this.chunks.push(...l.pieces); } return; }
 		this.newline(false);
 		for (const l of lines) { this.addLine(l.pieces, l.align); }
 	}
 	public island(text: string | null): void {
-		this.push({type: "island", children: text === null ? null : parseHtml(text, this.base, () => ++this.buttonId).map((l) => l.pieces)});
+		this.push({type: "island", children: text === null ? null : parseHtml(text, this.base, () => ++this.buttonId).map((l) => this.bind(l.pieces))});
 	}
 
 	public rule(value: string): void {

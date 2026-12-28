@@ -11,6 +11,7 @@ import PRNG from "./random";
 import {runScenes} from "./scene";
 import type {EraGenerator, Output, Reply, Request, Result} from "./statement";
 import type {DataTable} from "./statement/datatable";
+import {Graphics, type Size, type Sprite} from "./statement/graphics";
 import {type Args, methods} from "./statement/methods";
 import {byteLen} from "./strutil";
 import {CalcCell, Cell, Character, type Leaf} from "./value";
@@ -22,7 +23,10 @@ export type External = {
 	listFiles?(): Iterable<string>;
 	getTime(): number;
 	emit(out: Output[]): void;
-	sprite?(name: string): {width: number; height: number} | undefined;
+	/** resourcesのCSVで定義されたスプライト。名前は大文字 */
+	sprites?: Iterable<[string, Sprite]>;
+	/** ゲームのフォルダからの相対パス(大文字)にある画像の大きさ */
+	imageSize?(path: string): Size | undefined;
 	exists?(path: string): boolean;
 	gameText?(path: string): string | undefined;
 };
@@ -63,6 +67,7 @@ export default class VM {
 	public maps = new Map<string, Map<string, string>>();
 	public tables = new Map<string, DataTable>();
 	public external!: External;
+	public graphics!: Graphics;
 	public printer!: Printer;
 
 	public nextBegin: string | null = null;
@@ -455,7 +460,7 @@ export default class VM {
 		const c = this.config;
 		this.printer = new Printer(emit, {
 			color: c.foreColor, focus: c.focusColor, font: "", bold: false, italic: false, strike: false, underline: false,
-		}, c.backColor, c.printCLength, c.maxLog);
+		}, c.backColor, c.printCLength, c.maxLog, (name) => this.graphics.show(name));
 	}
 	/** 変数を用意する。#DIMの初期値で画面の色などを参照することがあるので、表示先も先に作る */
 	public init(emit: (o: Output[]) => void = () => {}): void {
@@ -467,12 +472,14 @@ export default class VM {
 
 	public *start(external: External): Session {
 		this.external = external;
+		this.graphics = new Graphics((op) => this.printer.push({type: "graphics", op}), () => external.getTime(), external.sprites);
 		this.init((o) => external.emit(o));
 		return yield* this.play();
 	}
 	/** タイトル画面からやり直す。グローバル変数は残る(本家の「タイトル画面へ戻る」と同じ)。前の実行は捨てること */
 	public *toTitle(): Session {
 		this.newPrinter((o) => this.external.emit(o));
+		this.graphics.reset();
 		this.lastInput = {};
 		this.unwind();
 		this.resetData();

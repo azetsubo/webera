@@ -544,7 +544,7 @@ IF UNKNOWN
 	XML_GET "a", "b"
 ENDIF
 SORTCHARA NO, BACK
-GCREATE 1, 10, 10
+GDRAWTEXT 1, "a"
 PRINTFORML {NOFUNC(1)}%UNICODE(0x41)%
 `})));
 	const p = check(vm);

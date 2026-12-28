@@ -12,6 +12,7 @@ export {default as EraJSError} from "./error";
 export type {Config} from "./config";
 export type {Output, Piece, Reply, Request, Style} from "./statement";
 export type {External} from "./vm";
+export {makeFrame, place, type GraphicsOp, type Rect, type Size, type Source, type Sprite} from "./statement/graphics";
 export {byteLen} from "./strutil";
 export type {VM};
 export {default as check} from "./check";

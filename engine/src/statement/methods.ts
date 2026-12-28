@@ -8,6 +8,7 @@ import {byteLen, byteToIndex, strToInt, subBytes, toFull, toHalf} from "../strut
 import type {Leaf} from "../value";
 import type VM from "../vm";
 import {tableMethods} from "./datatable";
+import {graphicsMethods} from "./graphics";
 
 export type ArrayRef = {type: "number" | "string"; length: number; get(i: number): Leaf; set(i: number, v: Leaf): void};
 
@@ -464,10 +465,7 @@ export const methods: Record<string, Method> = {
 		return keys[0] ?? "";
 	},
 
-	// 画像(表示のみ対応)
-	SPRITECREATED: (vm, a) => bool(vm.external.sprite?.(a.str(0)) != null),
-	SPRITEWIDTH: (vm, a) => BigInt(vm.external.sprite?.(a.str(0))?.width ?? 0),
-	SPRITEHEIGHT: (vm, a) => BigInt(vm.external.sprite?.(a.str(0))?.height ?? 0),
+	// ファイルと端末の状態
 	EXISTFILE: (vm, a) => bool(vm.external.exists?.(a.str(0)) ?? false),
 	EXISTSOUND: (vm, a) => bool(vm.external.exists?.("sound/" + a.str(0)) ?? false),
 	GETMEMORYUSAGE: () => 0n, CLEARMEMORY: () => 0n,
@@ -478,13 +476,12 @@ export const methods: Record<string, Method> = {
 	GETTEXTBOX: () => "", SETTEXTBOX: () => 1n, MOVETEXTBOX: () => 1n, RESUMETEXTBOX: () => 1n,
 };
 
-Object.assign(methods, tableMethods);
+Object.assign(methods, tableMethods, graphicsMethods);
 
-/** 描画キャンバス等、ブラウザ版では失敗(0)を返して続行させる関数 */
-export const STUBBED = ("GCREATE GCREATEFROMFILE GCREATED GDISPOSE GCLEAR GFILLRECTANGLE GDRAWG GDRAWGWITHMASK GDRAWGWITHROTATE GDRAWSPRITE GDRAWTEXT " +
-	"GDRAWLINE GDASHSTYLE GSETCOLOR GGETCOLOR GSETBRUSH GSETFONT GSETPEN GGETPEN GGETPENWIDTH GGETBRUSH GGETFONTSIZE GGETFONTSTYLE GGETTEXTSIZE " +
-	"GWIDTH GHEIGHT GROTATE GSAVE GLOAD SPRITECREATE SPRITEDISPOSE SPRITEDISPOSEALL SPRITEMOVE SPRITESETPOS SPRITEPOSX SPRITEPOSY SPRITEGETCOLOR " +
-	"SPRITEANIMECREATE SPRITEANIMEADDFRAME SETANIMETIMER CBGSETG CBGSETSPRITE CBGSETBMAPG CBGSETBUTTONSPRITE BITMAP_CACHE_ENABLE " +
+/** 画素の読み取りやCBG等、ブラウザ版では失敗(0)を返して続行させる関数 */
+export const STUBBED = ("GDRAWGWITHMASK GDRAWGWITHROTATE GDRAWTEXT " +
+	"GDRAWLINE GDASHSTYLE GGETCOLOR GSETFONT GSETPEN GGETPEN GGETPENWIDTH GGETBRUSH GGETFONTSIZE GGETFONTSTYLE GGETTEXTSIZE " +
+	"GROTATE GSAVE GLOAD SPRITEGETCOLOR CBGSETG CBGSETSPRITE CBGSETBMAPG CBGSETBUTTONSPRITE BITMAP_CACHE_ENABLE " +
 	"HOTKEY_STATE HOTKEY_STATE_INIT FLOWINPUT FLOWINPUTS").split(" ");
 for (const n of STUBBED) {
 	methods[n] ??= (vm) => { vm.warnOnce(`${n}はブラウザ版では未対応です(0を返します)`); return 0n; };
