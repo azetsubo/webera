@@ -49,8 +49,9 @@ const NAMED: Record<string, string> = {
 };
 export function colorByName(name: string): string | null { return NAMED[name.toLowerCase()] ?? null; }
 
+/** 本家は「#」の後を.NETの16進変換に渡すので、「#0x888888」も読める */
 function color(v: string): string {
-	const m = /^#0*([0-9a-f]{1,6})$/i.exec(v.trim());
+	const m = /^#(?:0x)?0*([0-9a-f]{1,6})$/i.exec(v.trim());
 	return m ? m[1].toUpperCase().padStart(6, "0") : colorByName(v.trim()) ?? fail(`HTML_PRINT: 色"${v}"を解釈できません`);
 }
 

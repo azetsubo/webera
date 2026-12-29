@@ -428,6 +428,14 @@ PRINTSL HTML_ESCAPE("<a>")`);
 	assert.equal(r.text.at(-1), "&lt;a&gt;");
 });
 
+test("HTML_PRINTの色は、#の後に0xが付いていても読める", () => {
+	const r = title(`HTML_PRINT "<font color='#0X888888' bcolor='#0x00ff00'>灰</font><font color='#0XFF'>青</font><font color='#0'>黒</font>"`);
+	assert.equal(r.error?.describe(), undefined);
+	assert.deepEqual(r.lines[0].pieces.map((p) => p.style.color), ["888888", "0000FF", "000000"]);
+	for (const bad of ["#0x", "#0x1000000", "0x888888"])
+		assert.match(title(`HTML_PRINT "<font color='${bad}'>a</font>"`).error!.describe(), /色/);
+});
+
 test("前処理: 行連結・SKIP・;!;・名前付き引数の改行", () => {
 	out(`{
 PRINTFORML {1}
