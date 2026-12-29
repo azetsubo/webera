@@ -71,7 +71,7 @@ export class Game {
 		on($("#wrap"), "click", () => { this.screen.setWrap(!this.screen.wrap); this.buttons(); this.screen.bottom(); });
 		on($("#columns"), "click", () => {
 			this.info.fitColumns = !this.info.fitColumns;
-			void updateGame(this.info);
+			void updateGame(this.info.id, {fitColumns: this.info.fitColumns});
 			this.screen.setAuto(this.info.fitColumns);
 			this.buttons();
 			this.screen.bottom();

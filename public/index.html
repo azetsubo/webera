@@ -22,7 +22,9 @@
 	</div>
 	<p id="message" role="status"></p>
 	<p id="empty" hidden>まだゲームがありません。CSVフォルダとERBフォルダを含むゲームのZIPを追加してください。</p>
+	<div id="failed" role="alert" hidden><p id="failedtext"></p><button id="retry" type="button">もう一度読み込む</button></div>
 	<ul id="games"></ul>
+	<div id="storage"><p id="storagetext"></p><button id="protect" type="button" hidden>保護をブラウザに頼む</button></div>
 	<p><a href="licenses.txt">ライセンス</a></p>
 	<input id="savefile" type="file" multiple hidden>
 </main>

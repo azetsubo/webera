@@ -1,7 +1,9 @@
 // ゲーム本体とセーブデータはすべて端末内のIndexedDBに置く。外部へは送信しない。
 export type GameInfo = {id: string; title: string; added: number; played: number; files: number; bytes: number;
 	/** 桁数を画面に合わせる(なければゲームの指定どおり) */
-	fitColumns?: boolean};
+	fitColumns?: boolean;
+	/** 最後にセーブを書き出した時刻 */
+	exported?: number};
 export type Files = Map<string, Uint8Array<ArrayBuffer>>;
 /** 1件の値には大きさの上限(Chromeで約127MB)があるため、中身は1つのBlobにつなげて持つ */
 type Packed = {index: [path: string, size: number][]; body: Blob};
@@ -42,7 +44,12 @@ export async function addGame(info: GameInfo, code: Files, assets: Files): Promi
 		t.objectStore("games").put(info);
 	});
 }
-export const updateGame = (info: GameInfo) => write(["games"], (t) => { t.objectStore("games").put(info); });
+/** 渡した項目だけを書き換える。ほかの処理が書いた項目を古い値に戻さないため */
+export const updateGame = (id: string, change: Partial<GameInfo>) => write(["games"], (t) => {
+	const s = t.objectStore("games");
+	const r = s.get(id);
+	r.onsuccess = () => { if (r.result) { s.put({...r.result, ...change}); } };
+});
 export const deleteGame = (id: string) => write(["games", "code", "assets", "saves"], (t) => {
 	t.objectStore("games").delete(id);
 	t.objectStore("code").delete(id);
@@ -67,6 +74,11 @@ export async function loadSaves(id: string): Promise<Map<string, string>> {
 	const s = (await db()).transaction("saves").objectStore("saves");
 	const [keys, values] = await Promise.all([wrap(s.getAllKeys(range(id))), wrap<string[]>(s.getAll(range(id)))]);
 	return new Map(keys.map((k, i) => [(k as [string, string])[1], values[i]]));
+}
+/** セーブデータを1件以上持つゲームのid */
+export async function gamesWithSaves(): Promise<Set<string>> {
+	const keys = await wrap((await db()).transaction("saves").objectStore("saves").getAllKeys());
+	return new Set(keys.map((k) => (k as [string, string])[0]));
 }
 export const putSave = (id: string, name: string, data: string | null) => write(["saves"], (t) => {
 	if (data === null) { t.objectStore("saves").delete([id, name]); } else { t.objectStore("saves").put(data, [id, name]); }

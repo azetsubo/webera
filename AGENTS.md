@@ -38,7 +38,7 @@ Git Bash:
 
 ## 作り
 
-- `app/main.ts` 一覧画面、`game.ts` 進行と入力、`screen.ts` 表示、`compositor.ts` 画像の合成と描画、`worker.ts` エンジンの実行、`importer.ts` / `unzip.ts` ゲームの追加、`storage.ts` IndexedDB、`sw.ts` オフライン用キャッシュ
+- `app/main.ts` 一覧画面、`game.ts` 進行と入力、`screen.ts` 表示、`compositor.ts` 画像の合成と描画、`worker.ts` エンジンの実行、`importer.ts` / `unzip.ts` ゲームの追加、`storage.ts` IndexedDB、`backup.ts` 書き出しの催促と保護状態の文言、`sw.ts` オフライン用キャッシュ
 - エンジンはWeb Workerの中で動く同期ジェネレーター。入力待ちの時だけ `yield` する。`engine/` ではブラウザやNodeのAPIを使わない。
 - 関数の本体は、最初に呼ばれた時に解析する。構文エラーはその行を実行した時に出る。
 

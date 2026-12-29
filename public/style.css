@@ -18,6 +18,11 @@ body[data-page="library"] #game, body[data-page="game"] #library { display: none
 #games li { border: 1px solid #353c48; border-radius: 8px; padding: 12px; display: grid; gap: 6px; }
 #games .play { font-size: 1.15rem; text-align: left; background: #263850; border-color: #446390; overflow-wrap: anywhere; }
 #games small { color: #9aa2ad; }
+#games .warn, #storage.warn { color: #f0b866; }
+#failed { border: 1px solid #ff9d8f; border-radius: 8px; padding: 12px; color: #ff9d8f; }
+#failed p, #storage p { margin: 0 0 8px; white-space: pre-line; }
+#failed button, #storage button { color: #d6d9de; }
+#storage { margin: 20px 0; font-size: .85rem; color: #9aa2ad; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; font-size: .85rem; }
 .danger { color: #ff9d8f; }
 

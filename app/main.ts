@@ -1,7 +1,8 @@
+import {exportNotice, storageNotice} from "./backup";
 import {convertSave, textName} from "./emuerasave";
 import {Game} from "./game";
 import {fromFolder, fromZip, install, locate} from "./importer";
-import {deleteGame, type Files, type GameInfo, listGames, loadSaves, putSave, updateGame} from "./storage";
+import {deleteGame, type Files, type GameInfo, gamesWithSaves, listGames, loadSaves, putSave, updateGame} from "./storage";
 import {decodeText} from "./text";
 import type {FromWorker, ToWorker} from "./worker";
 
@@ -17,8 +18,48 @@ function button(text: string, f: () => void, cls = ""): HTMLButtonElement {
 	return b;
 }
 
+/** 読み込めない時は、ゲームがないように見せず、理由を出す */
 async function render(): Promise<void> {
-	const games = await listGames();
+	const failed = $("#failed");
+	const show = (reason: string) => {
+		$("#failedtext").textContent = `ゲームの一覧を読み込めませんでした: ${reason}\n` +
+			"ゲームとセーブデータは残っている可能性があります。サイトデータの削除はせず、もう一度読み込むか、ブラウザや端末を再起動してください。";
+		failed.hidden = false;
+		$("#empty").hidden = true;
+	};
+	const slow = setTimeout(() => show("端末からの応答がありません"), 8000);
+	try {
+		await list();
+		failed.hidden = true;
+	} catch (e) {
+		$("#games").replaceChildren();
+		show((e as Error | null)?.message || String(e));
+	} finally {
+		clearTimeout(slow);
+	}
+	await protection();
+}
+
+/** データが自動で消されないよう保護されているかと、残りの容量を出す */
+async function protection(ask = false): Promise<void> {
+	const s = navigator.storage as StorageManager | undefined;
+	try {
+		let safe = await s?.persisted?.();
+		// ホーム画面から開いた時は認められやすく、確認も出ないことが多いので、自動で頼む
+		if (safe === false && (ask || matchMedia("(display-mode: standalone)").matches)) { safe = await s!.persist(); }
+		const e = await s?.estimate?.();
+		const n = storageNotice(safe, e?.usage, e?.quota);
+		$("#storagetext").textContent = n.text + (ask && !safe ? "\nブラウザに保護を断られました。ブラウザのメニューから「ホーム画面に追加」し、そのアイコンから開くと認められやすくなります。" : "");
+		$("#storage").classList.toggle("warn", n.warn);
+		$("#protect").hidden = safe !== false;
+	} catch {
+		$("#storagetext").textContent = storageNotice(undefined).text;
+		$("#protect").hidden = true;
+	}
+}
+
+async function list(): Promise<void> {
+	const [games, saved] = await Promise.all([listGames(), gamesWithSaves()]);
 	$("#games").replaceChildren(...games.map((g) => {
 		const li = document.createElement("li");
 		const play = button(g.title, () => void open(g), "play");
@@ -30,7 +71,12 @@ async function render(): Promise<void> {
 			button("セーブをエクスポート", () => void exportSaves(g)), button("セーブをインポート", () => importSaves(g)),
 			button("削除", () => void remove(g), "danger"),
 		);
-		li.append(play, info, tools);
+		const n = exportNotice(g, saved.has(g.id), Date.now());
+		const backup = document.createElement("small");
+		backup.textContent = n?.text ?? "";
+		backup.className = n?.warn ? "backup warn" : "backup";
+		backup.hidden = !n;
+		li.append(play, info, backup, tools);
 		return li;
 	}));
 	$("#empty").hidden = games.length > 0;
@@ -38,7 +84,9 @@ async function render(): Promise<void> {
 
 async function open(g: GameInfo): Promise<void> {
 	g = {...g, played: Date.now()};
-	await updateGame(g);
+	try {
+		await updateGame(g.id, {played: g.played});
+	} catch (e) { message(`「${g.title}」を開けませんでした: ${(e as Error).message}`, true); return; }
 	document.body.dataset.page = "game";
 	document.title = g.title;
 	new Game(g, () => {
@@ -72,14 +120,18 @@ async function add(read: () => Promise<Files>, name: string): Promise<void> {
 
 async function remove(g: GameInfo): Promise<void> {
 	if (!confirm(`「${g.title}」とセーブデータを、この端末から削除します。元に戻せません。よろしいですか？`)) { return; }
-	await deleteGame(g.id);
-	message(`「${g.title}」を削除しました`);
+	try {
+		await deleteGame(g.id);
+		message(`「${g.title}」を削除しました`);
+	} catch (e) { message(`「${g.title}」を削除できませんでした: ${(e as Error).message}`, true); }
 	await render();
 }
 
 async function exportSaves(g: GameInfo): Promise<void> {
-	const saves = await loadSaves(g.id);
+	let saves: Map<string, string>;
+	try { saves = await loadSaves(g.id); } catch (e) { message(`セーブデータを読み込めませんでした: ${(e as Error).message}`, true); return; }
 	if (saves.size === 0) { message("セーブデータはまだありません"); return; }
+	const at = Date.now();
 	const name = g.title.replace(/[\\/:*?"<>|]/g, "_");
 	message("セーブデータを変換しています…");
 	try {
@@ -91,6 +143,9 @@ async function exportSaves(g: GameInfo): Promise<void> {
 		download(new Blob([JSON.stringify({format: "webera-saves", title: g.title, files: Object.fromEntries(saves)})], {type: "application/json"}), `${name}_save.json`);
 		message(`.savに変換できなかったため、webera専用の形式で保存しました: ${(e as Error).message}`, true);
 	}
+	// 変換中に増えたセーブは入っていないので、読み込んだ時刻を記録する
+	await updateGame(g.id, {exported: at}).catch(() => { /* 催促の表示が変わらないだけ */ });
+	if (document.body.dataset.page === "library") { await render(); }
 }
 function convertAll(id: string): Promise<{zip: Uint8Array<ArrayBuffer>; count: number}> {
 	const worker = new Worker("worker.js", {type: "module"});
@@ -150,6 +205,7 @@ function importSaves(g: GameInfo): void {
 			if (!confirm(`次のセーブデータ${saves.size}件を「${g.title}」に読み込みます。\n\n${shown}\n\n${over.length > 0 ? `既にある${over.join("、")}は上書きされ、元に戻せません。\n` : ""}よろしいですか？`)) { return; }
 			for (const [k, v] of saves) { await putSave(g.id, k, v); }
 			message(`セーブデータ${saves.size}件を読み込みました` + (lost ? "(MAP・XML・DataTableの保存データは取り込めません)" : ""));
+			await render();
 		} catch (e) { message((e as Error).message, true); }
 	};
 	input.click();
@@ -172,6 +228,8 @@ $("#sample").onclick = () => void add(async () => {
 	return fromZip(new File([await r.blob()], "sample.zip"));
 }, "サンプル");
 
+$("#retry").onclick = () => location.reload();
+$("#protect").onclick = () => void protection(true);
 void render();
 if ("serviceWorker" in navigator) {
 	navigator.serviceWorker.register("sw.js").catch(() => { /* file://や非HTTPSでは使えない。オンラインでは動く */ });

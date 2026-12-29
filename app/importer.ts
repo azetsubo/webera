@@ -79,7 +79,7 @@ export async function install(files: Files, fallback: string, replace?: GameInfo
 	const gb = game.get("CSV/GAMEBASE.CSV");
 	const title = (gb && /^\s*(?:タイトル|title)\s*,([^,\r\n]*)/im.exec(decodeText(gb))?.[1].trim()) || fallback;
 	const info: GameInfo = {
-		id: replace?.id ?? [...crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, "0")).join(""), title, added: Date.now(), played: replace?.played ?? 0, files: game.size, bytes, fitColumns: replace?.fitColumns,
+		id: replace?.id ?? [...crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, "0")).join(""), title, added: Date.now(), played: replace?.played ?? 0, files: game.size, bytes, fitColumns: replace?.fitColumns, exported: replace?.exported,
 	};
 	await addGame(info, code, assets);
 	return info;
