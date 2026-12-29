@@ -4,6 +4,7 @@ import {Game} from "./game";
 import {fromFolder, fromZip, install, locate} from "./importer";
 import {deleteGame, type Files, type GameInfo, gamesWithSaves, listGames, loadSaves, putSave, updateGame} from "./storage";
 import {decodeText} from "./text";
+import {during, refresh, watch} from "./update";
 import type {FromWorker, ToWorker} from "./worker";
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -68,7 +69,7 @@ async function list(): Promise<void> {
 		const tools = document.createElement("div");
 		tools.className = "tools";
 		tools.append(
-			button("セーブをエクスポート", () => void exportSaves(g)), button("セーブをインポート", () => importSaves(g)),
+			button("セーブをエクスポート", () => void during(() => exportSaves(g))), button("セーブをインポート", () => importSaves(g)),
 			button("削除", () => void remove(g), "danger"),
 		);
 		const n = exportNotice(g, saved.has(g.id), Date.now());
@@ -92,11 +93,12 @@ async function open(g: GameInfo): Promise<void> {
 	new Game(g, () => {
 		document.body.dataset.page = "library";
 		document.title = "webera";
-		void render();
+		if (!refresh()) { void render(); }
 	});
 }
 
-async function add(read: () => Promise<Files>, name: string): Promise<void> {
+const add = (read: () => Promise<Files>, name: string) => during(() => addFiles(read, name));
+async function addFiles(read: () => Promise<Files>, name: string): Promise<void> {
 	try {
 		message(`「${name}」を取り込んでいます…`);
 		const files = await read();
@@ -167,7 +169,7 @@ function download(data: Blob, name: string): void {
 }
 function importSaves(g: GameInfo): void {
 	const input = $<HTMLInputElement>("#savefile");
-	input.onchange = async () => {
+	input.onchange = () => during(async () => {
 		const files = [...input.files ?? []];
 		input.value = "";
 		if (files.length === 0) { return; }
@@ -207,7 +209,7 @@ function importSaves(g: GameInfo): void {
 			message(`セーブデータ${saves.size}件を読み込みました` + (lost ? "(MAP・XML・DataTableの保存データは取り込めません)" : ""));
 			await render();
 		} catch (e) { message((e as Error).message, true); }
-	};
+	});
 	input.click();
 }
 
@@ -230,6 +232,7 @@ $("#sample").onclick = () => void add(async () => {
 
 $("#retry").onclick = () => location.reload();
 $("#protect").onclick = () => void protection(true);
+watch(() => document.body.dataset.page === "library");
 void render();
 if ("serviceWorker" in navigator) {
 	navigator.serviceWorker.register("sw.js").catch(() => { /* file://や非HTTPSでは使えない。オンラインでは動く */ });

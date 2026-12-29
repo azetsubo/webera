@@ -1,6 +1,7 @@
 import type {Output, Reply, Request} from "../engine/src/index";
 import {Screen} from "./screen";
 import {type GameInfo, loadAsset, updateGame} from "./storage";
+import {refresh} from "./update";
 import type {FromWorker, ToWorker} from "./worker";
 
 const $ = <T extends HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!;
@@ -88,12 +89,16 @@ export class Game {
 
 	private start(): void {
 		this.stop();
+		if (refresh()) { return; }
 		this.loaded = undefined;
 		$("#debugtext").textContent = "";
 		$("#showdebug").hidden = true;
 		this.clear();
 		this.worker = new Worker("worker.js", {type: "module"});
-		this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
+		this.worker.onmessage = (e: MessageEvent<FromWorker>) => {
+			// 画面側で失敗した時も、真っ黒なままにせず理由を出す
+			try { this.receive(e.data); } catch (err) { this.fail("画面の表示に失敗しました: " + String((err as Error).stack ?? err)); }
+		};
 		this.worker.onerror = (e) => this.fail(e.message || "エンジンを起動できませんでした");
 		this.send({type: "start", id: this.info.id});
 	}
