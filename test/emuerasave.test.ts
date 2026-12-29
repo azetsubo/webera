@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {gzipSync} from "node:zlib";
-import {convertSave, writeSave} from "../app/emuerasave";
+import {convertSave, exportFiles, pickSaves, textName, writeSave} from "../app/emuerasave";
 import {compile, describeSave} from "../engine/src/index";
 import {Run, title} from "./harness";
 import {header, SaveWriter} from "./savefile";
@@ -106,5 +106,26 @@ ${SHOW}`};
 		assert.equal(r.error, undefined);
 		assert.deepEqual(r.text, ["777 0 -5 6 0 8 ほたる 書置き 文字"]);
 	}
+});
+test("SAVETEXTの文章があっても書き出せて、読み直せる", () => {
+	const files = {...game, "ERB/T.ERB": `@SYSTEM_TITLE
+MONEY = 5
+SAVEDATA 0, "控え"
+A = SAVETEXT("・ 春の月 22日//続き", 1700)
+A = SAVETEXT("名前付き", "memo/日記.txt")
+QUIT
+`};
+	const first = new Run(files);
+	assert.equal(first.error, undefined);
+	const {vm} = compile(new Map(Object.entries(files)));
+	vm.init();
+	const out = exportFiles(first.saves, (raw) => describeSave(vm, raw));
+	assert.deepEqual(Object.keys(out).sort(), ["memo/日記.txt", "sav/save00.sav", "sav/txt1700.txt"]);
+	assert.deepEqual([...out["sav/txt1700.txt"].slice(0, 3)], [0xEF, 0xBB, 0xBF]);
+	assert.equal(new TextDecoder().decode(out["sav/txt1700.txt"]), "・ 春の月 22日//続き");
+	assert.deepEqual([...pickSaves(Object.entries(out)).keys()].sort(), ["sav/save00.sav", "sav/txt1700.txt", "text/memo/日記.txt"]);
+	assert.equal(textName("sav/txt1700.txt"), "txt1700.txt");
+	// ゲームごと固めたZIPでは、説明書などを取り込まない
+	assert.deepEqual([...pickSaves([["sav/save00.sav", 0], ["readme.txt", 0], ["ERB/a.erb", 0]]).keys()], ["sav/save00.sav"]);
 });
 const SHOW = "PRINTFORML {MONEY} {TARGET} {DA:3:4} {GRID:1:2} {KIND} {BASE:0:2} %NAME:0% %CNOTE:0:2% %SAVESTR:3%\nQUIT\n";

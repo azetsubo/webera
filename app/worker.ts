@@ -1,6 +1,6 @@
 import {zipSync} from "fflate";
 import {compile, describeSave, EraJSError, type Output, type Reply, type Request, type Size} from "../engine/src/index";
-import {writeSave} from "./emuerasave";
+import {exportFiles} from "./emuerasave";
 import {imageSize, parseSprites, unsized} from "./sprites";
 import {assetNames, type Files, loadAsset, loadCode, loadSaves, putSave} from "./storage";
 import {decodeText} from "./text";
@@ -66,8 +66,7 @@ async function exportSaves(id: string): Promise<void> {
 	if (!code) { throw new Error("ゲームのデータが見つかりません"); }
 	const {vm} = compile(scripts(code));
 	vm.init(); // 変数の型と大きさを知るため
-	const out: Record<string, Uint8Array> = {};
-	for (const [name, raw] of await loadSaves(id)) { out[name.includes("/") ? name : "sav/" + name] = writeSave(describeSave(vm, raw)); }
+	const out = exportFiles(await loadSaves(id), (raw) => describeSave(vm, raw));
 	const zip = zipSync(out) as Uint8Array<ArrayBuffer>;
 	post({type: "exported", zip, count: Object.keys(out).length});
 }

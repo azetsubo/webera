@@ -129,6 +129,42 @@ function saveName(kind: string | undefined, name: string): string {
 	return kind === "game" ? `save${String(Number(m[1])).padStart(2, "0")}.sav` : `dat/${kind}_${m[1]}.dat`;
 }
 
+/** SAVETEXTで書かれた文章かどうか。セーブデータではないので、変換せずそのまま受け渡しする */
+const isText = (name: string) => !/^(dat\/.+\.dat|[^/]+\.sav)$/i.test(name);
+
+/** weberaで持っているファイルを、ゲームのフォルダに重ねられる名前と中身にする */
+export function exportFiles(files: Iterable<[string, string]>, describe: (raw: string) => SaveFile<Shaped>): Record<string, Uint8Array> {
+	const out: Record<string, Uint8Array> = {};
+	for (const [name, raw] of files) {
+		if (!isText(name)) { out[name.includes("/") ? name : "sav/" + name] = writeSave(describe(raw)); continue; }
+		// 本家と同じく、番号のものはsav、名前のものはゲームのフォルダから見た場所に、BOM付きのUTF-8で置く
+		let path = "sav/" + name;
+		if (name.startsWith("text/")) {
+			path = name.slice(5).replace(/\\/g, "/").replace(/\.\.\//g, "");
+			if (/^\/|:/.test(path)) { continue; }
+			if (!/\.[^./]+$/.test(path)) { path += ".txt"; }
+		}
+		out[path] = new TextEncoder().encode("\uFEFF" + raw);
+	}
+	return out;
+}
+
+/** 番号付きの文章(txt00.txtなど)なら、weberaでの名前を返す */
+export function textName(name: string): string | undefined {
+	const m = /(?:^|[\\/])txt(\d+)(?: ?\(\d+\))?\.txt$/i.exec(name);
+	return m ? `txt${m[1].padStart(2, "0")}.txt` : undefined;
+}
+
+/** セーブデータのZIPから取り込むものを選ぶ。名前付きの文章は、weberaが書き出したZIPの並びの時だけ取り込む */
+export function pickSaves<T>(files: Iterable<[string, T]>): Map<string, T> {
+	const all = [...files];
+	const ours = all.some(([n]) => /^(sav|dat)\//.test(n)) && !all.some(([n]) => /\.erb$/i.test(n));
+	return new Map(all.flatMap(([n, v]): [string, T][] => {
+		if (/\.(sav|dat|json)$/i.test(n) || textName(n)) { return [[n, v]]; }
+		return ours && /\.txt$/i.test(n) ? [["text/" + n, v]] : [];
+	}));
+}
+
 class Writer {
 	private buf = new Uint8Array(4096);
 	private view = new DataView(this.buf.buffer);

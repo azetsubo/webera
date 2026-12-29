@@ -1,4 +1,4 @@
-import {convertSave} from "./emuerasave";
+import {convertSave, textName} from "./emuerasave";
 import {Game} from "./game";
 import {fromFolder, fromZip, install, locate} from "./importer";
 import {deleteGame, type Files, type GameInfo, listGames, loadSaves, putSave, updateGame} from "./storage";
@@ -85,7 +85,7 @@ async function exportSaves(g: GameInfo): Promise<void> {
 	try {
 		const {zip, count} = await convertAll(g.id);
 		download(new Blob([zip], {type: "application/zip"}), `${name}_sav.zip`);
-		message(`セーブデータ${count}件を、Emueraでも使える.savのZIPにしました`);
+		message(`${count}件を、Emueraでも使える形式のZIPにしました`);
 	} catch (e) {
 		// ゲームを解析できない時も、セーブだけは取り出せるようにする
 		download(new Blob([JSON.stringify({format: "webera-saves", title: g.title, files: Object.fromEntries(saves)})], {type: "application/json"}), `${name}_save.json`);
@@ -136,6 +136,8 @@ function importSaves(g: GameInfo): void {
 					for (const [k, v] of Object.entries(data.files)) { saves.set(k, String(v)); names.push(`${data.title} ${k}`); }
 					continue;
 				}
+				const text = f.name.startsWith("text/") ? f.name : textName(f.name);
+				if (text) { saves.set(text, decodeText(bytes).replace(/\r/g, "")); names.push(text.replace(/^text\//, "")); continue; }
 				const c = await convertSave(f.name, bytes).catch((e: unknown) => { throw new Error(`${f.name}: ${(e as Error).message}`); });
 				if (saves.has(c.file)) { throw new Error(`${c.file}が2つ選ばれています`); }
 				saves.set(c.file, c.data);
